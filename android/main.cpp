@@ -1,0 +1,585 @@
+#include <GLES3/gl3.h>
+#include <EGL/egl.h>
+#include <android/native_window.h>
+#include <android/log.h>
+#include <sys/system_properties.h>
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <string>
+#include <unistd.h>
+#include "native_surface/ANativeWindowCreator.h"
+#include "OpenGLGraphics.h"
+#include "stb_image.h"
+#include "rain_touch.h"
+#include <algorithm>
+#include <cmath>
+#include "imgui.h"
+#include "imgui_internal.h"
+#include "imgui_impl_opengl3.h"
+#include "GlassUI.h"
+#include "ui/mac_settings.h"
+#include <vector>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+static ANativeWindow* nativeWindow=nullptr;
+static OpenGLGraphics graphics;
+static RainTouch touch;
+static volatile std::sig_atomic_t running=1;
+static std::string assetDir;
+static int initialOrientation=0;
+static std::string asset(const char* name){return assetDir+"/"+name;}
+static void stop(int){running=0;}
+static int pixel_w = 0, pixel_h = 0;
+static float logical_w = 0, logical_h = 0, density = 1;
+static double last_frame = 0;
+
+// GLES physical pixels and ImGui logical coordinates.
+static void sync_canvas(){
+    EGLDisplay d=eglGetCurrentDisplay();EGLSurface surf=eglGetCurrentSurface(EGL_DRAW);
+    EGLint pw=0,ph=0;eglQuerySurface(d,surf,EGL_WIDTH,&pw);eglQuerySurface(d,surf,EGL_HEIGHT,&ph);
+    pixel_w=std::max(1,int(pw));pixel_h=std::max(1,int(ph));
+    logical_w=pixel_w/density;logical_h=pixel_h/density;
+    ImGuiIO& io=ImGui::GetIO();io.DisplaySize=ImVec2(logical_w,logical_h);io.DisplayFramebufferScale=ImVec2(density,density);
+}
+static bool load_font(float scale) {
+    ImGuiIO& io=ImGui::GetIO();
+    static ImVector<ImWchar> ranges;
+    ImFontGlyphRangesBuilder builder;
+    builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    builder.AddText("清除完成搜索请输入退出返回");
+    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户信息关于本机搜索地结动浅深强名称类型演登录状态需运行环境版已开启闭未模拟数据我允许预览专注输出量提醒界面更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进详细情样加入不可配置被发现横幅藏来源内扬道立体默认辨率适应暖标准当前画布拒绝频");
+    builder.BuildRanges(&ranges);
+    ImFontConfig config;
+    config.OversampleH=1;
+    config.OversampleV=1;
+    config.PixelSnapH=true;
+    config.RasterizerMultiply=1.08f;
+    ImFont* font=nullptr;
+    const std::string local=asset("chinese.ttc");
+    const char* fonts[]={local.c_str(),"/system/fonts/NotoSansCJK-Regular.ttc","/system/fonts/NotoSansCJKsc-Regular.otf","/system/fonts/NotoSansSC-Regular.ttf"};
+    for(const char* path:fonts)if(access(path,R_OK)==0){font=io.Fonts->AddFontFromFileTTF(path,15.f*scale,&config,ranges.Data);if(font)break;}
+    if(!font) return false;
+    io.FontDefault=font;
+    io.FontGlobalScale=1.0f/scale;
+    return true;
+}
+
+
+static GLuint glass_program=0,glass_vao=0,wallpaper=0;
+static float image_w=1,image_h=1;
+static bool image_ready=false;
+static ImVec2 panel_pos(-1,-1), drag_offset(0,0);
+static bool dragging=false,closed=false;
+static void load_wallpaper(unsigned int id){
+    int w=0,h=0,n=0;unsigned char* data=stbi_load(asset("wallpaper.jpg").c_str(),&w,&h,&n,4);
+    if(!data){std::fprintf(stderr,"Rain: wallpaper missing; using gradient\n");return;}
+    glBindTexture(GL_TEXTURE_2D,id);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,data);
+    glGenerateMipmap(GL_TEXTURE_2D);stbi_image_free(data);image_w=float(w);image_h=float(h);image_ready=true;
+}
+static GLuint compile_stage(GLenum kind,const char* code) {
+    GLuint sh=glCreateShader(kind);
+    glShaderSource(sh,1,&code,nullptr); glCompileShader(sh);
+    GLint ok=0; glGetShaderiv(sh,GL_COMPILE_STATUS,&ok);
+    if(!ok){char log[2048]={};glGetShaderInfoLog(sh,sizeof(log),nullptr,log);std::fprintf(stderr,"%s\n",log);glDeleteShader(sh);return 0;}
+    return sh;
+}
+
+static bool init_wallpaper(){
+    const char* vert=R"GLSL(#version 300 es
+out vec2 uv;
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=vec2(p.x,1.0-p.y);gl_Position=vec4(p*2.0-1.0,0,1);}
+)GLSL";
+    const char* frag=R"GLSL(#version 300 es
+precision highp float;
+in vec2 uv;out vec4 color;
+uniform sampler2D wallpaper;
+uniform vec2 screen,imageSize;
+uniform float ready;
+void main(){float a=(screen.x/screen.y)/(imageSize.x/imageSize.y);
+vec2 t=(uv-.5)*vec2(min(a,1.0),min(1.0/a,1.0))+.5;
+color=vec4(ready>.5?texture(wallpaper,t).rgb:mix(vec3(.045,.09,.18),vec3(.19,.39,.56),uv.y),1);}
+)GLSL";
+    GLuint v=compile_stage(GL_VERTEX_SHADER,vert),f=compile_stage(GL_FRAGMENT_SHADER,frag);
+    if(!v||!f)return false;
+    glass_program=glCreateProgram();glAttachShader(glass_program,v);glAttachShader(glass_program,f);glLinkProgram(glass_program);
+    glDeleteShader(v);glDeleteShader(f);
+    GLint ok=0;glGetProgramiv(glass_program,GL_LINK_STATUS,&ok);if(!ok)return false;
+    glGenVertexArrays(1,&glass_vao);glGenTextures(1,&wallpaper);glBindTexture(GL_TEXTURE_2D,wallpaper);
+    unsigned char px[]={16,32,54,255};glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,px);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glGenerateMipmap(GL_TEXTURE_2D);load_wallpaper(wallpaper);return true;
+}
+
+static GLuint scene_fbo=0,scene_rgba=0;
+static int scene_w=0,scene_h=0,render_errors=0;
+static unsigned int capture_count=0,paint_count=0;
+static bool scene_ok=false;
+
+static void publish_render_status(int,int errors,int,int){if(errors)std::fprintf(stderr,"Rain GL errors: %d\n",errors);}
+static bool check_gl(const char* stage){
+    bool ok=true;
+    for(GLenum e=glGetError();e!=GL_NO_ERROR;e=glGetError()){
+        if(render_errors<16)std::fprintf(stderr,"Rain GL %s: 0x%x\n",stage,unsigned(e));
+        ++render_errors;ok=false;
+        // WebGL CONTEXT_LOST_WEBGL (not declared in the GLES3 header).
+        if(e==static_cast<GLenum>(0x9242))break;
+    }
+    return ok;
+}
+static bool ensure_scene(){
+    if(scene_ok&&scene_w==pixel_w&&scene_h==pixel_h)return true;
+    if(!scene_fbo)glGenFramebuffers(1,&scene_fbo);
+    if(!scene_rgba)glGenTextures(1,&scene_rgba);
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,scene_rgba);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,pixel_w,pixel_h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_FRAMEBUFFER,scene_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,scene_rgba,0);
+    scene_ok=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    scene_w=pixel_w;scene_h=pixel_h;
+    glBindTexture(GL_TEXTURE_2D,0);glBindFramebuffer(GL_FRAMEBUFFER,0);
+    bool clean=check_gl("RGBA8 target");
+    return scene_ok&&clean;
+}
+static void present_scene(){
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,scene_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+    glBlitFramebuffer(0,0,pixel_w,pixel_h,0,0,pixel_w,pixel_h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    check_gl("present");
+}
+
+static void draw_wallpaper(){
+    glBindFramebuffer(GL_FRAMEBUFFER,scene_fbo);glViewport(0,0,pixel_w,pixel_h);
+    glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
+    glUseProgram(glass_program);glBindVertexArray(glass_vao);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,wallpaper);
+    glUniform1i(glGetUniformLocation(glass_program,"wallpaper"),0);
+    glUniform2f(glGetUniformLocation(glass_program,"screen"),logical_w,logical_h);
+    glUniform2f(glGetUniformLocation(glass_program,"imageSize"),image_w,image_h);
+    glUniform1f(glGetUniformLocation(glass_program,"ready"),image_ready?1:0);
+    glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(0);glUseProgram(0);
+}
+
+// SilentEaves/LiquidGlass-Cpp: original shaders and component code are linked unchanged.
+// This adapter translates its canvas calls to Dear ImGui; panel jobs run in draw order.
+class RainCanvas final : public lgx::CanvasBackend {
+    const void* owner_=nullptr;
+    bool blocked_=false;
+    std::vector<ImVec2> verts_;
+    static ImVec2 point(const lgx::Point& p){return ImVec2(p.x,p.y);}
+    static ImVec2 lo(const lgx::Box& b){return ImVec2(b.left,b.top);}
+    static ImVec2 hi(const lgx::Box& b){return ImVec2(b.right,b.bottom);}
+    static ImU32 col(unsigned int argb){return IM_COL32((argb>>16)&255,(argb>>8)&255,argb&255,(argb>>24)&255);}
+    ImDrawList* dl(){return ImGui::GetWindowDrawList();}
+    void points(const lgx::Point* p,int n){verts_.resize(n);for(int i=0;i<n;i++)verts_[i]=point(p[i]);}
+    static lgx::Box clip(const ImDrawCmd* cmd){return lgx::Box(cmd->ClipRect.x,cmd->ClipRect.y,cmd->ClipRect.z,cmd->ClipRect.w);}
+    // Both capture and paint callbacks may be followed immediately by ordinary
+    // ImGui indexed draws. Restore their original VAO (which owns the EBO)
+    // and every GL state touched by the glass pipeline before returning.
+    struct ScopedPanelState {
+        GLint vao=0, program=0, array=0, element=0, active=0;
+        GLint drawFbo=0, readFbo=0, viewport[4]={}, scissor[4]={};
+        GLint tex[2]={}, sampler[2]={};
+        GLint eqRgb=0,eqAlpha=0,srcRgb=0,dstRgb=0,srcAlpha=0,dstAlpha=0,unpack=0;
+        GLboolean blend=0,scissorOn=0;
+        ScopedPanelState(){
+            glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&vao);
+            glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+            glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&array);
+            glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING,&element);
+            glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&drawFbo);
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&readFbo);
+            glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(GL_SCISSOR_BOX,scissor);
+            glGetIntegerv(GL_BLEND_EQUATION_RGB,&eqRgb);glGetIntegerv(GL_BLEND_EQUATION_ALPHA,&eqAlpha);
+            glGetIntegerv(GL_BLEND_SRC_RGB,&srcRgb);glGetIntegerv(GL_BLEND_DST_RGB,&dstRgb);
+            glGetIntegerv(GL_BLEND_SRC_ALPHA,&srcAlpha);glGetIntegerv(GL_BLEND_DST_ALPHA,&dstAlpha);
+            glGetIntegerv(GL_UNPACK_ALIGNMENT,&unpack);
+            blend=glIsEnabled(GL_BLEND);scissorOn=glIsEnabled(GL_SCISSOR_TEST);
+            for(int i=0;i<2;++i){
+                glActiveTexture(GL_TEXTURE0+i);
+                glGetIntegerv(GL_TEXTURE_BINDING_2D,&tex[i]);
+                glGetIntegerv(GL_SAMPLER_BINDING,&sampler[i]);
+            }
+            glActiveTexture(active);
+        }
+        ~ScopedPanelState(){
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER,drawFbo);glBindFramebuffer(GL_READ_FRAMEBUFFER,readFbo);
+            glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+            glScissor(scissor[0],scissor[1],scissor[2],scissor[3]);
+            glBlendEquationSeparate(eqRgb,eqAlpha);
+            glBlendFuncSeparate(srcRgb,dstRgb,srcAlpha,dstAlpha);
+            if(blend)glEnable(GL_BLEND);else glDisable(GL_BLEND);
+            if(scissorOn)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);
+            glPixelStorei(GL_UNPACK_ALIGNMENT,unpack);
+            for(int i=0;i<2;++i){
+                glActiveTexture(GL_TEXTURE0+i);
+                glBindTexture(GL_TEXTURE_2D,tex[i]);glBindSampler(i,sampler[i]);
+            }
+            glActiveTexture(active);glUseProgram(program);
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ARRAY_BUFFER,array);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,element);
+        }
+        ScopedPanelState(const ScopedPanelState&)=delete;
+        ScopedPanelState& operator=(const ScopedPanelState&)=delete;
+    };
+    static void prepare_panel(){
+        glBindFramebuffer(GL_FRAMEBUFFER,scene_fbo);glViewport(0,0,pixel_w,pixel_h);
+        glBindVertexArray(glass_vao);glBindSampler(0,0);glBindSampler(1,0);
+        glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,0);
+        glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,0);glBlendEquation(GL_FUNC_ADD);
+    }
+    static void capture(const ImDrawList*,const ImDrawCmd* cmd){
+        {ScopedPanelState restore;prepare_panel();
+        lgx::runPanelCapture(int(reinterpret_cast<intptr_t>(cmd->UserCallbackData))-1,clip(cmd));}
+        if(check_gl("panel capture/restore"))++capture_count;
+    }
+    static void paint(const ImDrawList*,const ImDrawCmd* cmd){
+        {ScopedPanelState restore;prepare_panel();
+        lgx::runPanelPaint(int(reinterpret_cast<intptr_t>(cmd->UserCallbackData))-1,clip(cmd));}
+        if(check_gl("panel paint/restore"))++paint_count;
+    }
+public:
+    lgx::Box clipRect() override {auto a=dl()->GetClipRectMin(),b=dl()->GetClipRectMax();return lgx::Box(a.x,a.y,b.x,b.y);}
+    void onFillRect(const lgx::Box& b,float r,unsigned int c) override {dl()->AddRectFilled(lo(b),hi(b),col(c),r);}
+    void onStrokeRect(const lgx::Box& b,float r,float t,unsigned int c) override {dl()->AddRect(lo(b),hi(b),col(c),r,0,t);}
+    void onFillPoly(const lgx::Point* p,int n,unsigned int c) override {if(n<3)return;points(p,n);dl()->AddConvexPolyFilled(verts_.data(),n,col(c));}
+    void onFillConcave(const lgx::Point* p,int n,unsigned int c) override {if(n<3)return;points(p,n);dl()->AddConcavePolyFilled(verts_.data(),n,col(c));}
+    void onStrokePoly(const lgx::Point* p,int n,float t,unsigned int c) override {if(n<2)return;points(p,n);dl()->AddPolyline(verts_.data(),n,col(c),0,t);}
+    void onLine(const lgx::Point& a,const lgx::Point& b,unsigned int c,float t) override {dl()->AddLine(point(a),point(b),col(c),t);}
+    void onFillCircle(const lgx::Point& p,float r,unsigned int c,int n) override {dl()->AddCircleFilled(point(p),r,col(c),n);}
+    void onFillTriangle(const lgx::Point& a,const lgx::Point& b,const lgx::Point& c,unsigned int tint) override {dl()->AddTriangleFilled(point(a),point(b),point(c),col(tint));}
+    void onFillArc(const lgx::Point& p,float r,float a,float b,unsigned int c,int n) override {
+        auto* d=dl();d->PathClear();d->PathLineTo(point(p));d->PathArcTo(point(p),r,a,b,std::max(3,n));d->PathFillConvex(col(c));
+    }
+    void onText(const lgx::Point& p,float size,unsigned int c,const char* text,float wrap) override {if(text)dl()->AddText(ImGui::GetFont(),size,point(p),col(c),text,nullptr,wrap);}
+    void onImage(unsigned int t,const lgx::Box& b,const lgx::Point& uv0,const lgx::Point& uv1,unsigned int c) override {dl()->AddImage((ImTextureID)(intptr_t)t,lo(b),hi(b),point(uv0),point(uv1),col(c));}
+    void onPushClip(const lgx::Box& b) override {dl()->PushClipRect(lo(b),hi(b),true);}
+    void onPopClip() override {dl()->PopClipRect();}
+    void onPanelCapture(int i) override {dl()->AddCallback(capture,reinterpret_cast<void*>(intptr_t(i+1)));}
+    void onPanelPaint(int i) override {dl()->AddCallback(paint,reinterpret_cast<void*>(intptr_t(i+1)));dl()->AddCallback(ImDrawCallback_ResetRenderState,nullptr);}
+    lgx::PointerProbe onProbe(const lgx::Box& b,const void* owner,bool interactive) override {
+        lgx::PointerProbe p;
+        if(!interactive||!owner)return p;
+        ImVec2 m=ImGui::GetIO().MousePos;
+        bool over=b.holds(m.x,m.y)&&clipRect().holds(m.x,m.y);
+        if(ImGui::IsMouseClicked(0)&&over&&!owner_&&!blocked_&&!dragging){owner_=owner;p.activated=true;}
+        if(owner_==owner){
+            p.held=ImGui::IsMouseDown(0);
+            if(ImGui::IsMouseReleased(0)){p.clicked=over;owner_=nullptr;}
+        }
+        return p;
+    }
+    void onBlockPointer(const lgx::Box&) override {blocked_=true;}
+    void onClearPointerBlock() override {blocked_=false;if(!ImGui::IsMouseDown(0)&&!ImGui::IsMouseReleased(0))owner_=nullptr;}
+};
+static RainCanvas canvas_backend;
+static lgx::TextSize measure_text(const char* text,float size){
+    if(!text)return {};
+    ImVec2 v=ImGui::GetFont()->CalcTextSizeA(size,1e6f,0,text);
+    lgx::TextSize r;r.width=v.x;r.height=v.y;return r;
+}
+
+static rain::mac::State mac;
+static ImVec2 normalSize(-1,-1),normalPos(-1,-1),resizeStart,resizeSize,resizePos;
+static int resizeEdges=0;
+static float brightnessView=.72f,nightView=0.f;
+static GLuint thumbnailTex=0,thumbnailFbo=0;
+static int thumbW=0,thumbH=0;
+static bool thumbnailReady=false,captureThumbnail=false;
+// 1 close, 2 minimize, 3 restore. Zoom uses live window geometry instead.
+static int windowMotion=0;
+static float windowTime=0,zoomTime=1,dockTime=1;
+static ImVec2 motionPos,motionSize,zoomFromPos,zoomFromSize;
+static bool zoomMoving=false;
+static float captureX=0,captureY=0,captureW=0,captureH=0;
+static bool previous_dark=false;
+static void publish_scroll_status(float,float,int){}
+static void publish_window_state(float,float,float,float,int,float,float,float,float,const char*,int,int){}
+static void ready_ui(){}
+static int browser_dark(){return 0;}
+static GLuint settings_icon_texture=0;
+static bool init_settings_icons(){
+    constexpr int w=768,h=96;
+    std::vector<unsigned char> pixels(w*h*4);
+    FILE* file=std::fopen(asset("atlas.rgba").c_str(),"rb");
+    if(!file)return false;
+    const size_t n=std::fread(pixels.data(),1,pixels.size(),file);
+    std::fclose(file);if(n!=pixels.size())return false;
+    glGenTextures(1,&settings_icon_texture);glBindTexture(GL_TEXTURE_2D,settings_icon_texture);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D,0);
+    rain::mac::setIconAtlas((ImTextureID)(intptr_t)settings_icon_texture);
+    return settings_icon_texture!=0&&check_gl("settings icon atlas");
+}
+static bool init_components(){
+    lgx::attachCanvasBackend(&canvas_backend);lgx::setScale(1.f);lgx::setBackdropEnabled(true);lgx::setTextMeasurer(measure_text);
+    if(!lgx::startup())return false;
+    lgx::GlassColors c;c.primary=lgx::Rgba(.98f,.98f,.99f,1);c.secondary=lgx::Rgba(.90f,.92f,.96f,1);lgx::setGlassColors(c,false);
+    return true;
+}
+// Copy the last visible settings window directly from the RGBA8 scene to
+// a small GPU texture. No readback, browser screenshot, or extra render pass.
+static void capture_window_thumbnail(float x,float y,float w,float h){
+    if(!scene_ok||w<1||h<1)return;
+    thumbW=std::max(1,int(960.f*std::min(1.f,w/h)));
+    thumbH=std::max(1,int(960.f*std::min(1.f,h/w)));
+    if(!thumbnailTex)glGenTextures(1,&thumbnailTex);
+    if(!thumbnailFbo)glGenFramebuffers(1,&thumbnailFbo);
+    GLint active=0,texture=0,read=0,draw=0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE,&active);glActiveTexture(GL_TEXTURE0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw);
+    GLboolean scissor=glIsEnabled(GL_SCISSOR_TEST);glDisable(GL_SCISSOR_TEST);
+    glBindTexture(GL_TEXTURE_2D,thumbnailTex);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,thumbW,thumbH,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,thumbnailFbo);glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,thumbnailTex,0);
+    bool complete=glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    if(complete){
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,scene_fbo);
+        float sx=float(pixel_w)/logical_w,sy=float(pixel_h)/logical_h;
+        int x0=std::clamp(int(x*sx),0,pixel_w),x1=std::clamp(int((x+w)*sx),0,pixel_w);
+        int y0=std::clamp(pixel_h-int((y+h)*sy),0,pixel_h),y1=std::clamp(pixel_h-int(y*sy),0,pixel_h);
+        if(x1>x0&&y1>y0)glBlitFramebuffer(x0,y0,x1,y1,0,0,thumbW,thumbH,GL_COLOR_BUFFER_BIT,GL_LINEAR);else complete=false;
+    }
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,draw);glBindFramebuffer(GL_READ_FRAMEBUFFER,read);
+    glBindTexture(GL_TEXTURE_2D,texture);glActiveTexture(active);
+    if(scissor)glEnable(GL_SCISSOR_TEST);
+    thumbnailReady=complete&&check_gl("Dock thumbnail");
+}
+static void publish_motion(int,float,float,float,float,float){}
+static float nativeBrightness=1.f,nativeWarmth=0.f;
+static void display_preview(float brightness,float warmth){nativeBrightness=brightness;nativeWarmth=warmth;}
+static void draw_window_motion(float dt){
+    if(!windowMotion||!thumbnailReady)return;
+    using namespace rain::mac;
+    const bool restore=windowMotion==3,mini=windowMotion==2||restore;
+    float duration=mini?.52f:.29f;
+    windowTime=std::min(duration,windowTime+dt);
+    float u=rain::motion::unit(windowTime/duration);
+    float p=rain::motion::ease(restore?1.f-u:u);
+    float endW=mini?std::min(64.f,43.f*motionSize.x/std::max(1.f,motionSize.y)):motionSize.x*.86f;
+    float endH=mini?endW*motionSize.y/std::max(1.f,motionSize.x):motionSize.y*.86f;
+    float endX=mini?(logical_w-endW)*.5f:motionPos.x+(motionSize.x-endW)*.5f;
+    float endY=mini?logical_h-15.f-58.f+(50.f-endH)*.5f:motionPos.y+(motionSize.y-endH)*.5f;
+    float x=rain::motion::lerp(motionPos.x,endX,p),y=rain::motion::lerp(motionPos.y,endY,p);
+    float width=rain::motion::lerp(motionSize.x,endW,p),height=rain::motion::lerp(motionSize.y,endH,p);
+    float opacity=mini?1.f-.15f*p:1.f-p;
+    auto* d=ImGui::GetForegroundDrawList();
+    // Curved narrowing toward the Dock gives a restrained genie-like effect.
+    // Each strip samples the corresponding part of the actual window texture.
+    if(mini){
+        float bend=std::sin(p*3.14159265f)*.24f;
+        constexpr int strips=24;
+        auto edge=[&](float v,float sign){
+            float squeeze=1.f-bend*v*v;
+            float cx=x+width*.5f+(logical_w*.5f-(x+width*.5f))*bend*v;
+            return pt(cx+sign*width*.5f*squeeze,y+height*v);
+        };
+        for(int i=0;i<strips;i++){
+            float v0=float(i)/strips,v1=float(i+1)/strips;
+            d->AddImageQuad((ImTextureID)(intptr_t)thumbnailTex,edge(v0,-1),edge(v0,1),edge(v1,1),edge(v1,-1),
+                pt(0,1-v0),pt(1,1-v0),pt(1,1-v1),pt(0,1-v1),IM_COL32(255,255,255,int(255*opacity)));
+        }
+    }else d->AddImageRounded((ImTextureID)(intptr_t)thumbnailTex,pt(x,y),pt(x+width,y+height),pt(0,1),pt(1,0),IM_COL32(255,255,255,int(255*opacity)),9);
+    if(u>=1.f){if(restore){closed=false;mac.minimized=false;}windowMotion=0;windowTime=0;}
+}
+static void frame(){
+    sync_canvas();ImGuiIO& io=ImGui::GetIO();
+    double now=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();io.DeltaTime=last_frame>0?std::clamp(float((now-last_frame)/1000),.001f,.1f):1.f/60.f;last_frame=now;
+    touch.poll(logical_w,logical_h,initialOrientation);
+    lgx::beginFrame(io.DeltaTime);
+    ImGui_ImplOpenGL3_NewFrame();ImGui::NewFrame();
+    lgx::Surface surf;surf.width=logical_w;surf.height=logical_h;surf.pixelScaleX=io.DisplayFramebufferScale.x;surf.pixelScaleY=io.DisplayFramebufferScale.y;lgx::setSurface(surf);
+    lgx::PointerState pointer;pointer.x=io.MousePos.x;pointer.y=io.MousePos.y;pointer.down=ImGui::IsMouseDown(0);pointer.pressed=ImGui::IsMouseClicked(0);pointer.released=ImGui::IsMouseReleased(0);lgx::setPointer(pointer);
+    mac.systemDark=browser_dark()!=0;
+    if(normalSize.x<0){normalSize.x=std::min(760.f,std::max(1.f,logical_w-24.f));normalSize.y=std::min(std::max(normalSize.x*.75f,logical_w<500.f?410.f:300.f),std::max(1.f,logical_h-24.f));}
+    float width=mac.zoom?logical_w:std::min(normalSize.x,logical_w);
+    float height=mac.zoom?logical_h:std::min(normalSize.y,logical_h);
+    if(mac.zoom)panel_pos=ImVec2(0,0);
+    else if(panel_pos.x<0)panel_pos=ImVec2((logical_w-width)*.5f,(logical_h-height)*.5f);
+    if(zoomMoving){
+        zoomTime=std::min(.38f,zoomTime+io.DeltaTime);float p=rain::motion::ease(zoomTime/.38f);
+        ImVec2 target=mac.zoom?ImVec2(0,0):normalPos;
+        width=rain::motion::lerp(zoomFromSize.x,width,p);height=rain::motion::lerp(zoomFromSize.y,height,p);
+        panel_pos=ImVec2(rain::motion::lerp(zoomFromPos.x,target.x,p),rain::motion::lerp(zoomFromPos.y,target.y,p));
+        if(zoomTime>=.38f)zoomMoving=false;
+    }
+    ImVec2 mouse=io.MousePos;
+    if(!closed&&!mac.zoom&&!zoomMoving&&pointer.pressed){
+        float rx=mouse.x-panel_pos.x,ry=mouse.y-panel_pos.y;
+        resizeEdges=0;
+        if(rx>=-4&&rx<=width+4&&ry>=-4&&ry<=height+4){
+            if(rx<5)resizeEdges|=1;else if(rx>width-5)resizeEdges|=2;
+            if(ry<4)resizeEdges|=4;else if(ry>height-5)resizeEdges|=8;
+        }
+        if(resizeEdges){resizeStart=mouse;resizeSize=ImVec2(width,height);resizePos=panel_pos;dragging=false;}
+        else if(rx>65&&rx<width&&ry>0&&ry<38){
+            float side=std::min(width>=620?190.f:width>=460?148.f:width>=340?120.f:106.f,width*.37f);
+            if(!mac.detail||rx<side+4||rx>side+35){dragging=true;drag_offset=ImVec2(rx,ry);}
+        }
+    }
+    if(!pointer.down){dragging=false;resizeEdges=0;}
+    if(!mac.zoom&&resizeEdges){
+        float minW=std::min(300.f,logical_w),minH=std::min(265.f,logical_h);
+        float dx=mouse.x-resizeStart.x,dy=mouse.y-resizeStart.y;
+        if(resizeEdges&1){float right=resizePos.x+resizeSize.x;panel_pos.x=std::clamp(resizePos.x+dx,0.f,std::max(0.f,right-minW));width=right-panel_pos.x;}
+        if(resizeEdges&2)width=std::clamp(resizeSize.x+dx,minW,std::max(minW,logical_w-panel_pos.x));
+        if(resizeEdges&4){float bottom=resizePos.y+resizeSize.y;panel_pos.y=std::clamp(resizePos.y+dy,0.f,std::max(0.f,bottom-minH));height=bottom-panel_pos.y;}
+        if(resizeEdges&8)height=std::clamp(resizeSize.y+dy,minH,std::max(minH,logical_h-panel_pos.y));
+        normalSize=ImVec2(width,height);
+    }else if(dragging&&!mac.zoom)panel_pos=ImVec2(mouse.x-drag_offset.x,mouse.y-drag_offset.y);
+    width=std::clamp(width,1.f,logical_w);height=std::clamp(height,1.f,logical_h);
+    panel_pos.x=std::clamp(panel_pos.x,0.f,std::max(0.f,logical_w-width));panel_pos.y=std::clamp(panel_pos.y,0.f,std::max(0.f,logical_h-height));
+    if(!mac.zoom&&!closed&&io.MouseSource!=ImGuiMouseSource_TouchScreen){
+        float rx=mouse.x-panel_pos.x,ry=mouse.y-panel_pos.y;
+        if(rx>=-4&&rx<=width+4&&ry>=-4&&ry<=height+4){
+            bool horiz=rx<5||rx>width-5,vert=ry<4||ry>height-5;
+            if(horiz&&vert)ImGui::SetMouseCursor((rx<5)==(ry<4)?ImGuiMouseCursor_ResizeNWSE:ImGuiMouseCursor_ResizeNESW);
+            else if(horiz)ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            else if(vert)ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        }
+    }
+    if(image_ready)rain::mac::setAvatarTexture((ImTextureID)(intptr_t)wallpaper,image_w/image_h);
+    if(mac.isDark()!=previous_dark){
+        previous_dark=mac.isDark();lgx::GlassColors c;
+        c.primary=previous_dark?lgx::Rgba(.07f,.08f,.10f,1):lgx::Rgba(.98f,.98f,.99f,1);
+        c.secondary=previous_dark?lgx::Rgba(.11f,.12f,.16f,1):lgx::Rgba(.90f,.92f,.96f,1);
+        lgx::setGlassColors(c,true);
+    }
+    if(!closed){
+        if(!mac.zoom){
+            auto* shadow=ImGui::GetBackgroundDrawList();
+            for(int i=20;i>=1;--i){float r=float(i);shadow->AddRect(ImVec2(panel_pos.x-r,panel_pos.y-r+3),ImVec2(panel_pos.x+width+r,panel_pos.y+height+r+3),IM_COL32(0,0,0,i<8?10:4),10+r,0,2.f);}
+        }
+        ImGui::SetNextWindowPos(panel_pos,ImGuiCond_Always);ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);ImGui::SetNextWindowBgAlpha(0);
+        ImGui::Begin("###MacSettings",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar);
+        panel_pos=ImGui::GetWindowPos();
+        auto* dl=ImGui::GetWindowDrawList();
+        lgx::Box area(panel_pos.x,panel_pos.y,panel_pos.x+width,panel_pos.y+height);
+        lgx::setHostBounds(area);
+        // The upstream optical renderer remains the only glass shader.
+        // All interface elements are now Rain-owned ImGui widgets.
+        lgx::PanelStyle panel;panel.corners=lgx::Corners::rounded(11);
+        panel.optics.lensHeightPx=mac.transparency?9:0;panel.optics.lensAmountPx=mac.transparency?9:0;
+        panel.optics.blurPx=mac.transparency?21:13;panel.optics.spectral=0;
+        panel.optics.colorBoost=mac.tint;panel.optics.saturation=mac.tint?1.23f:.12f;
+        panel.surfaceMode=lgx::SurfaceMode::Overlay;
+        float shade=mac.shade;
+        panel.surface=lgx::Rgba(1.f-.97f*shade,1.f-.95f*shade,1.f-.91f*shade,.035f+.065f*shade);
+        panel.edgeOn=false;panel.shadowOn=false;panel.shadow.radiusDp=24;
+        dl->PushClipRectFullScreen();lgx::drawPanel(panel,area);dl->PopClipRect();
+        int action=rain::mac::draw(mac,area.left,area.top,width,height);
+        if((action==1||action==2)&&!zoomMoving){
+            captureThumbnail=true;thumbnailReady=false;
+            captureX=panel_pos.x;captureY=panel_pos.y;captureW=width;captureH=height;
+            motionPos=panel_pos;motionSize=ImVec2(width,height);windowMotion=action;windowTime=0;dockTime=0;
+            closed=true;mac.minimized=action==2;dragging=false;resizeEdges=0;mac.searchX=mac.searchY=mac.searchW=mac.searchH=0;
+            if(action==1){rain::mac::choosePage(mac,4);mac.changedPage=true;mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
+        }
+        if(action==3&&!zoomMoving){
+            zoomFromPos=panel_pos;zoomFromSize=ImVec2(width,height);zoomMoving=true;zoomTime=0;
+            if(!mac.zoom){normalPos=panel_pos;mac.zoom=true;}else{mac.zoom=false;panel_pos=normalPos;}
+            dragging=false;resizeEdges=0;
+        }
+        ImGui::End();
+    }else{
+        mac.searchW=mac.searchH=0;
+        const float dockW=mac.minimized?78.f:55.f,dockH=58.f;
+        dockTime=std::min(.42f,dockTime+io.DeltaTime);
+        float dockBounce=std::sin(dockTime/.42f*3.14159265f)*10.f;
+        ImGui::SetNextWindowPos(ImVec2(logical_w*.5f,logical_h-15-dockBounce),ImGuiCond_Always,ImVec2(.5f,1));
+        ImGui::SetNextWindowSize(ImVec2(dockW,dockH),ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0);
+        ImGui::Begin("###dock",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
+        ImVec2 o=ImGui::GetWindowPos();auto* d=ImGui::GetWindowDrawList();using namespace rain::mac;
+        d->PushClipRectFullScreen();d->AddRectFilled(pt(o.x,o.y+2),pt(o.x+dockW,o.y+dockH+2),color(0,0,0,38),14);
+        d->AddRectFilled(o,pt(o.x+dockW,o.y+dockH),color(245,245,250,210),14);d->AddRect(o,pt(o.x+dockW,o.y+dockH),color(255,255,255,145),14);
+        if(mac.minimized&&thumbnailReady){
+            float scale=std::min(64.f/thumbW,43.f/thumbH);
+            float w=thumbW*scale,h=thumbH*scale;
+            float x=o.x+(dockW-w)*.5f,y=o.y+(50-h)*.5f;
+            d->AddImageRounded((ImTextureID)(intptr_t)thumbnailTex,pt(x,y),pt(x+w,y+h),pt(0,1),pt(1,0),IM_COL32_WHITE,3);
+            d->AddRect(pt(x,y),pt(x+w,y+h),color(0,0,0,38),3);
+            icon(d,4,o.x+dockW-22,o.y+29,18);
+        }else icon(d,4,o.x+(dockW-40)*.5f,o.y+7,40);
+        d->AddCircleFilled(pt(o.x+dockW*.5f,o.y+dockH-4),1.5f,color(65,65,69));d->PopClipRect();
+        if(hit("##dock-launch",o.x,o.y,dockW,dockH)&&windowMotion==0){
+            if(thumbnailReady){motionPos=panel_pos;motionSize=ImVec2(width,height);windowMotion=3;windowTime=0;dockTime=0;}
+            else{closed=false;mac.minimized=false;}
+        }
+        ImGui::End();
+    }
+    if(closed)draw_window_motion(io.DeltaTime);
+    brightnessView=rain::mac::approach(brightnessView,mac.brightness,io.DeltaTime,12);
+    nightView=rain::mac::approach(nightView,mac.night?1.f:0.f,io.DeltaTime,10);
+    // A canvas-wide post-composition filter reliably affects every pixel,
+    // including wallpaper, glass, controls, and text, without changing device settings.
+    display_preview(.25f+brightnessView*.95f,nightView*.52f);
+    publish_window_state(panel_pos.x,panel_pos.y,width,height,closed?(mac.minimized?2:1):(mac.zoom?3:0),mac.searchX,mac.searchY,mac.searchW,mac.searchH,mac.search,mac.detail,thumbnailReady?1:0);
+    publish_motion(windowMotion,windowTime,zoomMoving?zoomTime:1.f,mac.fade,mac.shade,mac.scrollbarAlpha);
+    publish_scroll_status(mac.bodyScroll,mac.bodyMax,mac.page);
+    if(nativeBrightness<.999f||nativeWarmth>.001f){auto* fg=ImGui::GetForegroundDrawList();if(nativeBrightness<.999f)fg->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(0,0,0,int(255*std::clamp(1.f-nativeBrightness,0.f,.9f))));if(nativeWarmth>.001f)fg->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(255,158,69,int(nativeWarmth*135.f)));}
+    ImGui::Render();
+    if(!ensure_scene()){publish_render_status(0,render_errors,capture_count,paint_count);return;}
+    draw_wallpaper();check_gl("wallpaper");
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());check_gl("imgui");
+    if(captureThumbnail){capture_window_thumbnail(captureX,captureY,captureW,captureH);captureThumbnail=false;if(!thumbnailReady){windowMotion=0;windowTime=0;}}
+    present_scene();
+    eglSwapBuffers(eglGetCurrentDisplay(),eglGetCurrentSurface(EGL_DRAW));
+    static int frame_count=0;
+    if(++frame_count%15==0){publish_render_status(image_ready&&scene_ok,render_errors,capture_count,paint_count);if(image_ready&&scene_ok)ready_ui();}
+}
+
+int main(int argc,char** argv){
+    assetDir=argc>1?argv[1]:"assets";
+    std::signal(SIGINT,stop);std::signal(SIGTERM,stop);
+    auto info=android::ANativeWindowCreator::GetDisplayInfo();
+    if(info.width<=0||info.height<=0){std::fprintf(stderr,"Rain: display unavailable\n");return 1;}
+    initialOrientation=info.orientation;
+    char dpi[PROP_VALUE_MAX]={};__system_property_get("ro.sf.lcd_density",dpi);
+    float raw=float(std::atoi(dpi))/160.f;
+    density=raw>=1.f?std::clamp(raw,1.f,4.f):std::clamp(float(std::min(info.width,info.height))/400.f,1.f,4.f);
+    nativeWindow=android::ANativeWindowCreator::Create("Rain UI",info.width,info.height,false);
+    if(!nativeWindow){std::fprintf(stderr,"Rain: native surface unavailable\n");return 1;}
+    if(!graphics.Init_Render(nativeWindow,info.width,info.height)){
+        android::ANativeWindowCreator::Destroy(nativeWindow);return 2;
+    }
+    eglSwapInterval(eglGetCurrentDisplay(),1);
+    sync_canvas();
+    ImGuiIO& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;
+    ImGui::StyleColorsDark();auto& st=ImGui::GetStyle();st.WindowPadding=ImVec2(0,0);st.WindowBorderSize=0;st.WindowRounding=11;st.WindowMinSize=ImVec2(1,1);
+    bool started=load_font(density)&&init_wallpaper()&&init_components()&&init_settings_icons();
+    if(started&&!touch.openDevice()){std::fprintf(stderr,"Rain: touchscreen unavailable; read-only input permission required\n");started=false;}
+    if(started){
+        std::puts("Rain UI started. Ctrl-C stops the executable. Keep the initial screen orientation.");
+        while(running){frame();usleep(1000);}
+    }
+    touch.closeDevice();
+    lgx::shutdown();
+    if(thumbnailTex)glDeleteTextures(1,&thumbnailTex);
+    if(thumbnailFbo)glDeleteFramebuffers(1,&thumbnailFbo);
+    if(scene_rgba)glDeleteTextures(1,&scene_rgba);
+    if(scene_fbo)glDeleteFramebuffers(1,&scene_fbo);
+    if(settings_icon_texture)glDeleteTextures(1,&settings_icon_texture);
+    if(wallpaper)glDeleteTextures(1,&wallpaper);
+    if(glass_vao)glDeleteVertexArrays(1,&glass_vao);
+    if(glass_program)glDeleteProgram(glass_program);
+    graphics.Shutdown();android::ANativeWindowCreator::Destroy(nativeWindow);
+    return started?0:3;
+}

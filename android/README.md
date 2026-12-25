@@ -1,0 +1,3 @@
+# Rain UI Android
+
+Native ELF arm64-v8a, based on the original supplied NDK template. `main.cpp` ports the Web host to EGL/GLES3; `ui/` is shared. The original NativeWindowCreator and OpenGLGraphics platform layer are supplied separately in the source-base archive, not redistributed in this public repository. Game-data, memory-reading, Vulkan and input-injection modules are excluded. Native executable supports a built-in touch search keyboard instead of browser/Android Activity IME. Use the source-base package's prepare/build script to assemble assets and pinned LiquidGlass-Cpp. Requires a compatible Android device with permission to create the native surface and read the touchscreen. No APK or WebView. Android device testing is pending.

@@ -110,6 +110,31 @@ inline void sidebar(State& s,const Palette& p,float x,float y,float w,float h){
     d->PushClipRect(pt(ox+19,oy+2),pt(ox+ww-3,oy+27),true);
     text(d,ox+20,oy+8,s.search[0]?s.search:"搜索",s.search[0]?p.text:p.muted,11);d->PopClipRect();
     d->AddCircle(pt(ox+8,oy+13),3.5f,p.muted,16,1.15f);d->AddLine(pt(ox+10.5f,oy+15.5f),pt(ox+14,oy+19),p.muted,1.15f);
+#ifdef RAIN_NATIVE
+    // ELF 没有 Activity 输入法；使用 ImGui 内置触屏键盘。
+    if(hit("##native-search-field",ox,oy+2,ww,25))ImGui::OpenPopup("##native-search");
+    ImGui::SetNextWindowSize(pt(std::min(300.f,ImGui::GetIO().DisplaySize.x-20.f),0),ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,pt(9,9));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,9.f);
+    if(ImGui::BeginPopup("##native-search")){
+        ImGui::TextUnformatted(s.search[0]?s.search:"搜索");
+        if(ImGui::Button("清除")){s.search[0]=0;s.selectY=-1;}ImGui::SameLine();
+        if(ImGui::Button("完成"))ImGui::CloseCurrentPopup();
+        const char* rows[]={"QWERTYUIOP","ASDFGHJKL","ZXCVBNM"};
+        float keyW=std::max(14.f,(ImGui::GetContentRegionAvail().x-27.f)/10.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,pt(3,4));
+        for(auto row:rows)for(int j=0;row[j];j++){
+            if(j)ImGui::SameLine();char key[]={row[j],0};
+            if(ImGui::Button(key,pt(keyW,24))){size_t n=std::strlen(s.search);if(n+1<sizeof(s.search)){s.search[n]=row[j]-'A'+'a';s.search[n+1]=0;}s.selectY=-1;}
+        }
+        if(ImGui::Button("Backspace")){size_t n=std::strlen(s.search);if(n){do{--n;}while(n&&(static_cast<unsigned char>(s.search[n])&0xc0)==0x80);s.search[n]=0;}s.selectY=-1;}
+        ImGui::PopStyleVar();ImGui::Separator();
+        float bw=(ImGui::GetContentRegionAvail().x-5.f)*.5f;
+        for(int j=0;j<8;j++){if(j%2)ImGui::SameLine();if(ImGui::Button(names[j],pt(bw,26))){std::snprintf(s.search,sizeof(s.search),"%s",names[j]);s.selectY=-1;ImGui::CloseCurrentPopup();}}
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(2);
+#endif
     float dt=ImGui::GetIO().DeltaTime;
     float accountFade=s.accountMotion.step(s.search[0]?0.f:1.f,dt,.20f);
     float first=oy+35;
