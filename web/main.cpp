@@ -140,6 +140,7 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    builder.AddText("确认结束程序？取消");
     builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户信息关于本机搜索地结动浅深强名称类型演登录状态需运行环境版已开启闭未模拟数据我允许预览专注输出量提醒界面更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进详细情样加入不可配置被发现横幅藏来源内扬道立体默认辨率适应暖标准当前画布拒绝频");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
@@ -535,6 +536,16 @@ static void draw_window_motion(float dt){
     }else d->AddImageRounded((ImTextureID)(intptr_t)thumbnailTex,pt(x,y),pt(x+width,y+height),pt(0,1),pt(1,0),IM_COL32(255,255,255,int(255*opacity)),9);
     if(u>=1.f){if(restore){closed=false;mac.minimized=false;}windowMotion=0;windowTime=0;}
 }
+EM_JS(void, quit_web_preview, (), {
+    const c=Module.canvas;
+    const k=document.getElementById('rain-search-input');if(k){k.blur();k.style.display='none';}
+    c.blur();c.style.display='none';
+    const layer=document.createElement('div');layer.id='rain-ended';
+    layer.style.cssText='position:fixed;inset:0;background:#22262e;color:#eee;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font:14px system-ui';
+    const title=document.createElement('div');title.textContent='程序已结束';layer.appendChild(title);
+    const restart=document.createElement('button');restart.textContent='重新启动';restart.style.cssText='border:0;border-radius:8px;padding:9px 20px;color:#fff;background:#457fc6;font:inherit;cursor:pointer';
+    restart.onclick=()=>location.reload();layer.appendChild(restart);document.body.appendChild(layer);
+});
 static void frame(){
     sync_canvas();ImGuiIO& io=ImGui::GetIO();
     double now=emscripten_get_now();io.DeltaTime=last_frame>0?std::clamp(float((now-last_frame)/1000),.001f,.1f):1.f/60.f;last_frame=now;
@@ -620,6 +631,7 @@ static void frame(){
         panel.edgeOn=false;panel.shadowOn=false;panel.shadow.radiusDp=24;
         dl->PushClipRectFullScreen();lgx::drawPanel(panel,area);dl->PopClipRect();
         int action=rain::mac::draw(mac,area.left,area.top,width,height);
+        if(action==4){ImGui::End();ImGui::EndFrame();emscripten_cancel_main_loop();quit_web_preview();return;}
         if((action==1||action==2)&&!zoomMoving){
             captureThumbnail=true;thumbnailReady=false;
             captureX=panel_pos.x;captureY=panel_pos.y;captureW=width;captureH=height;

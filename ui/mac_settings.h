@@ -31,13 +31,14 @@ struct State {
     bool systemDark=false, zoom=false, minimized=false;
     float shade=0, selectY=-1, fade=1;
     bool changedPage=false;
+    bool quitConfirm=false,quitRequested=false;
     char search[96]={}; float searchX=0,searchY=0,searchW=0,searchH=0;
     bool wifi=true, bluetooth=true, notify=true, preview=true, focus=false, sound=true, startup=false;
     bool updates=true, handoff=true, tint=true, transparency=true, night=false, autoBrightness=true;
     bool location=false, analytics=false, microphone=false;
     float brightness=.72f, volume=.54f, alert=.35f;
     motion::Tween switches[18],presses[18],switchHover[18],navHover[8],navOpacity[8],navOffset[8],accentHover[6],themeMotion,accentMotion[6];
-    motion::Tween selectionMotion,accountMotion,accountHover,aboutHover,emptyMotion;
+    motion::Tween selectionMotion,accountMotion,accountHover,aboutHover,emptyMotion,quitHover;
     float rowY[8]={}; bool rowSeen[8]={};
     float accentWeights[6]={1,0,0,0,0,0};
     float wheelGoal=0,wheelIdle=10,scrollbarAlpha=0,overscroll=0;
@@ -82,7 +83,7 @@ inline void icon(ImDrawList* d,int k,float x,float y,float s,float opacity=1.f){
         pt((k*cell+.5f)/width,.5f/cell),
         pt(((k+1)*cell-.5f)/width,1.f-.5f/cell),IM_COL32(255,255,255,int(255*motion::unit(opacity))));
 }
-inline void resetContent(State& s){s.fade=0;s.fadeElapsed=0;s.bodyScroll=0;s.touchArmed=false;s.touchDragging=false;s.touchVelocity=0;s.wheelActive=false;s.overscroll=0;s.changedPage=true;}
+inline void resetContent(State& s){s.quitConfirm=false;s.fade=0;s.fadeElapsed=0;s.bodyScroll=0;s.touchArmed=false;s.touchDragging=false;s.touchVelocity=0;s.wheelActive=false;s.overscroll=0;s.changedPage=true;}
 inline void choosePage(State& s,int i){if(s.page!=i||s.detail){s.page=i;s.detail=0;resetContent(s);}}
 inline void openDetail(State& s,int detail){s.detail=detail;resetContent(s);}
 inline const char* pageTitle(const State& s){return s.detail==1?"账户信息":s.detail==2?"关于本机":names[s.page];}
@@ -297,7 +298,7 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
         centered(d,xx,yy+55,ww,s.detail==1?"Rain":"Rain UI",p.text,15);yy+=boxH+15;
         card(d,p,xx,yy,ww,102);
         if(s.detail==1){info(d,p,xx,yy,ww,"账户名称","Rain");info(d,p,xx,yy+34,ww,"账户类型","本地演示");info(d,p,xx,yy+68,ww,"登录状态","无需登录");}
-        else{info(d,p,xx,yy,ww,"本机名称","Rain UI");info(d,p,xx,yy+34,ww,"运行环境","ImGui");info(d,p,xx,yy+68,ww,"版本","1.8");}
+        else{info(d,p,xx,yy,ww,"本机名称","Rain UI");info(d,p,xx,yy+34,ww,"运行环境","ImGui");info(d,p,xx,yy+68,ww,"版本","1.8.3");}
         divider(d,p,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);yy+=102;
     }else switch(s.page){
     case 0:
@@ -316,6 +317,30 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
         card(d,p,xx,yy,ww,102);if(hit("##about",xx,yy,ww,34))openDetail(s,2);
         float ah=s.aboutHover.step(ImGui::IsItemHovered()?1.f:0.f,dt,.16f);d->AddRectFilled(pt(xx,yy),pt(xx+ww,yy+34),alpha(p.hover,ah),7,ImDrawFlags_RoundCornersTop);
         info(d,p,xx,yy,ww-13,"本机名称","Rain UI");chevron(d,xx+ww-11,yy+17,p.muted);divider(d,p,xx,yy+34,ww);toggle(s,p,d,6,"自动更新",s.updates,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,7,"接力",s.handoff,xx,yy+68,ww);yy+=116;
+        // 退出独立进程，与红色关闭窗口按钮分离。
+        card(d,p,xx,yy,ww,s.quitConfirm?76.f:34.f);
+        ImU32 danger=mix(color(190,52,51),color(255,113,106),s.shade);
+        if(!s.quitConfirm){
+            if(hit("##quit-program",xx,yy,ww,34))s.quitConfirm=true;
+            float qh=s.quitHover.step(ImGui::IsItemHovered()?1.f:0.f,dt,.16f);
+            d->AddRectFilled(pt(xx,yy),pt(xx+ww,yy+34),alpha(danger,.09f*qh),7);
+            float cx=xx+17,cy=yy+17;
+            d->PathArcTo(pt(cx,cy),5.f,-.8f,3.95f,18);d->PathStroke(danger,0,1.25f);
+            d->AddLine(pt(cx,cy-7),pt(cx,cy-1),danger,1.4f);
+            text(d,xx+29,yy+10,"结束程序",danger,12);chevron(d,xx+ww-12,yy+17,danger);
+            yy+=46;
+        }else{
+            text(d,xx+9,yy+8,"确认结束程序？",p.text,12);
+            float bw=(ww-26)*.5f,bx=xx+9,by=yy+37;
+            if(hit("##cancel-quit",bx,by,bw,28))s.quitConfirm=false;
+            d->AddRectFilled(pt(bx,by),pt(bx+bw,by+28),p.track,6);
+            centered(d,bx,by+7,bw,"取消",p.text,12);
+            bx+=bw+8;
+            if(hit("##confirm-quit",bx,by,bw,28)){s.quitRequested=true;s.quitConfirm=false;}
+            d->AddRectFilled(pt(bx,by),pt(bx+bw,by+28),danger,6);
+            centered(d,bx,by+7,bw,"结束程序",color(255,255,255),12);
+            yy+=88;
+        }
         text(d,xx+3,yy,"滚动测试",p.muted,12);yy+=22;
         for(int i=0;i<60;++i){
             // Read-only test rows, not additional system features.
@@ -415,7 +440,7 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
     ImGui::EndChild();
     ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);
 }
-// Returns 1=close, 2=minimize, 3=zoom. The host owns window placement and GL.
+// Returns 1=close, 2=minimize, 3=zoom, 4=quit. The host owns window placement and GL.
 inline int draw(State& s,float x,float y,float w,float h){
     float dt=ImGui::GetIO().DeltaTime;
     s.shade=s.themeMotion.step(s.isDark()?1.f:0.f,dt,.38f);
@@ -453,6 +478,7 @@ inline int draw(State& s,float x,float y,float w,float h){
     }
     sidebar(s,p,x+4,y+top,side-8,std::max(1.f,h-top-5));
     content(s,p,x+side+1,y+top+5,w-side-2,std::max(1.f,h-top-9));
+    if(s.quitRequested){s.quitRequested=false;return 4;}
     return action;
 }
 }
