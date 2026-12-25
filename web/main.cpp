@@ -231,8 +231,57 @@ color=vec4(ready>.5?texture(wallpaper,t).rgb:mix(vec3(.045,.09,.18),vec3(.19,.39
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     glGenerateMipmap(GL_TEXTURE_2D);load_wallpaper(wallpaper);return true;
 }
+
+static GLuint scene_fbo=0,scene_rgba=0;
+static int scene_w=0,scene_h=0,render_errors=0;
+static unsigned int capture_count=0,paint_count=0;
+static bool scene_ok=false;
+
+EM_JS(void, publish_render_status,(int ready,int errors,int captures,int paints),{
+    const c=Module.canvas;
+    c.dataset.rainReady=String(ready);
+    c.dataset.rainErrors=String(errors);
+    c.dataset.rainCaptures=String(captures);
+    c.dataset.rainPaints=String(paints);
+});
+static bool check_gl(const char* stage){
+    bool ok=true;
+    for(GLenum e=glGetError();e!=GL_NO_ERROR;e=glGetError()){
+        if(render_errors<16)emscripten_log(EM_LOG_ERROR,"Rain GL %s: 0x%x",stage,unsigned(e));
+        ++render_errors;ok=false;
+        if(e==GL_CONTEXT_LOST)break;
+    }
+    return ok;
+}
+static bool ensure_scene(){
+    if(scene_ok&&scene_w==pixel_w&&scene_h==pixel_h)return true;
+    if(!scene_fbo)glGenFramebuffers(1,&scene_fbo);
+    if(!scene_rgba)glGenTextures(1,&scene_rgba);
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,scene_rgba);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,pixel_w,pixel_h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_FRAMEBUFFER,scene_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,scene_rgba,0);
+    scene_ok=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    scene_w=pixel_w;scene_h=pixel_h;
+    glBindTexture(GL_TEXTURE_2D,0);glBindFramebuffer(GL_FRAMEBUFFER,0);
+    bool clean=check_gl("RGBA8 target");
+    return scene_ok&&clean;
+}
+static void present_scene(){
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,scene_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+    glBlitFramebuffer(0,0,pixel_w,pixel_h,0,0,pixel_w,pixel_h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    check_gl("present");
+}
+
 static void draw_wallpaper(){
-    glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,pixel_w,pixel_h);
+    glBindFramebuffer(GL_FRAMEBUFFER,scene_fbo);glViewport(0,0,pixel_w,pixel_h);
     glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
     glUseProgram(glass_program);glBindVertexArray(glass_vao);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,wallpaper);
     glUniform1i(glGetUniformLocation(glass_program,"wallpaper"),0);
@@ -255,11 +304,20 @@ class RainCanvas final : public lgx::CanvasBackend {
     ImDrawList* dl(){return ImGui::GetWindowDrawList();}
     void points(const lgx::Point* p,int n){verts_.resize(n);for(int i=0;i<n;i++)verts_[i]=point(p[i]);}
     static lgx::Box clip(const ImDrawCmd* cmd){return lgx::Box(cmd->ClipRect.x,cmd->ClipRect.y,cmd->ClipRect.z,cmd->ClipRect.w);}
+    static void prepare_panel(){
+        glBindFramebuffer(GL_FRAMEBUFFER,scene_fbo);glViewport(0,0,pixel_w,pixel_h);
+        glBindVertexArray(glass_vao);glBindSampler(0,0);glBindSampler(1,0);
+        glActiveTexture(GL_TEXTURE0);glBlendEquation(GL_FUNC_ADD);
+    }
     static void capture(const ImDrawList*,const ImDrawCmd* cmd){
+        prepare_panel();
         lgx::runPanelCapture(int(reinterpret_cast<intptr_t>(cmd->UserCallbackData))-1,clip(cmd));
+        if(check_gl("panel capture"))++capture_count;
     }
     static void paint(const ImDrawList*,const ImDrawCmd* cmd){
+        prepare_panel();
         lgx::runPanelPaint(int(reinterpret_cast<intptr_t>(cmd->UserCallbackData))-1,clip(cmd));
+        if(check_gl("panel paint"))++paint_count;
     }
 public:
     lgx::Box clipRect() override {auto a=dl()->GetClipRectMin(),b=dl()->GetClipRectMax();return lgx::Box(a.x,a.y,b.x,b.y);}
@@ -343,10 +401,10 @@ static void frame(){
         lgx::Box area(panel_pos.x,panel_pos.y,panel_pos.x+width,panel_pos.y+height);
         lgx::setHostBounds(area);
         lgx::PanelStyle panel;panel.corners=lgx::Corners::rounded(24);
-        panel.optics.lensHeightPx=25;panel.optics.lensAmountPx=44;panel.optics.blurPx=2;panel.optics.spectral=.45f;
+        panel.optics.lensHeightPx=30;panel.optics.lensAmountPx=48;panel.optics.blurPx=2;panel.optics.spectral=.18f;
         panel.optics.colorBoost=true;panel.optics.saturation=1.1f;
         panel.surfaceMode=lgx::SurfaceMode::Overlay;
-        panel.surface=previous_dark?lgx::Rgba(.03f,.05f,.09f,.28f):lgx::Rgba(1,1,1,.15f);
+        panel.surface=previous_dark?lgx::Rgba(.03f,.05f,.09f,.10f):lgx::Rgba(1,1,1,.035f);
         panel.edge=lgx::EdgeLight::gradient();panel.edge.widthDp=1.f;panel.shadowOn=true;panel.shadow.radiusDp=16;
         dl->PushClipRectFullScreen();lgx::drawPanel(panel,area);dl->PopClipRect();
         const ImU32 text=previous_dark?IM_COL32(250,250,255,255):IM_COL32(18,29,43,255);
@@ -361,7 +419,7 @@ static void frame(){
         }
         // Keep all layout coordinates tied to the actual ImGui window for this frame.
         float x=area.left+15,y=area.top,w=area.width()-30;
-        dl->AddText(ImVec2(area.left+74,y+13),text,"LiquidGlass-Cpp");
+        dl->AddText(ImVec2(area.left+74,y+13),text,"LiquidGlass-Cpp 0.8");
         dl->AddText(ImVec2(x,y+49),text,"原版组件演示");
         pill.draw(lgx::Box(x,y+78,x+w,y+124));
         dl->AddText(ImVec2(x,y+137),text,"深色模式");
@@ -375,12 +433,18 @@ static void frame(){
         ImGui::Begin("###restore",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize);
         if(ImGui::Button("恢复窗口"))closed=false;ImGui::End();
     }
-    ImGui::Render();draw_wallpaper();ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    ImGui::Render();
+    if(!ensure_scene()){publish_render_status(0,render_errors,capture_count,paint_count);return;}
+    draw_wallpaper();check_gl("wallpaper");
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());check_gl("imgui");
+    present_scene();
+    static int frame_count=0;
+    if(++frame_count%15==0)publish_render_status(image_ready&&scene_ok,render_errors,capture_count,paint_count);
 }
 
 int main(){
     EmscriptenWebGLContextAttributes attrs;emscripten_webgl_init_context_attributes(&attrs);
-    attrs.majorVersion=2;attrs.minorVersion=0;attrs.alpha=EM_FALSE;attrs.depth=EM_FALSE;attrs.stencil=EM_FALSE;attrs.antialias=EM_FALSE;
+    attrs.majorVersion=2;attrs.minorVersion=0;attrs.alpha=EM_TRUE;attrs.premultipliedAlpha=EM_FALSE;attrs.depth=EM_FALSE;attrs.stencil=EM_FALSE;attrs.antialias=EM_FALSE;
     context=emscripten_webgl_create_context("#canvas",&attrs);
     if(context<=0||emscripten_webgl_make_context_current(context)!=EMSCRIPTEN_RESULT_SUCCESS)return 1;
     IMGUI_CHECKVERSION();ImGui::CreateContext();ImGuiIO& io=ImGui::GetIO();io.IniFilename=nullptr;io.BackendPlatformName="rain_web_pointer";
@@ -388,5 +452,6 @@ int main(){
     ImGui::StyleColorsDark();auto& st=ImGui::GetStyle();st.WindowPadding=ImVec2(0,0);st.WindowBorderSize=0;st.WindowRounding=24;st.WindowMinSize=ImVec2(1,1);
     if(!ImGui_ImplOpenGL3_Init("#version 300 es"))return 3;
     if(!init_wallpaper()||!init_components())return 4;
+    check_gl("startup");
     install_input();emscripten_set_main_loop(frame,0,true);return 0;
 }

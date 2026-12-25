@@ -67,6 +67,7 @@ jobs:
           git -C /tmp/liquidglass remote add origin https://github.com/SilentEaves/LiquidGlass-Cpp.git
           git -C /tmp/liquidglass fetch --depth 1 origin b7df81d8f8ed9eec718427afb46a6ed51c7ba46d
           git -C /tmp/liquidglass checkout --detach FETCH_HEAD
+          python3 web/patch_gl_web.py /tmp/liquidglass
       - name: Compile WebAssembly
         shell: bash
         run: |
@@ -94,6 +95,22 @@ jobs:
           test -s dist/wallpaper.jpg
           printf '%s\n' "$GITHUB_SHA" > dist/version.txt
           touch dist/.nojekyll
+      - name: Browser GPU smoke test
+        shell: bash
+        run: |
+          npm install --prefix /tmp/rain-smoke --no-audit --no-fund playwright-core@1.51.1
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$CHROME_BIN"
+          python3 -m http.server 8765 --directory dist >/tmp/rain-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          node web/smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Rain-IMGUI-Smoke-Screenshot
+          path: smoke-preview.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: Rain-IMGUI-Web
