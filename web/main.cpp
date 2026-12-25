@@ -249,7 +249,8 @@ static bool check_gl(const char* stage){
     for(GLenum e=glGetError();e!=GL_NO_ERROR;e=glGetError()){
         if(render_errors<16)emscripten_log(EM_LOG_ERROR,"Rain GL %s: 0x%x",stage,unsigned(e));
         ++render_errors;ok=false;
-        if(e==GL_CONTEXT_LOST)break;
+        // WebGL CONTEXT_LOST_WEBGL (not declared in the GLES3 header).
+        if(e==static_cast<GLenum>(0x9242))break;
     }
     return ok;
 }
