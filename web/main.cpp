@@ -305,6 +305,57 @@ class RainCanvas final : public lgx::CanvasBackend {
     ImDrawList* dl(){return ImGui::GetWindowDrawList();}
     void points(const lgx::Point* p,int n){verts_.resize(n);for(int i=0;i<n;i++)verts_[i]=point(p[i]);}
     static lgx::Box clip(const ImDrawCmd* cmd){return lgx::Box(cmd->ClipRect.x,cmd->ClipRect.y,cmd->ClipRect.z,cmd->ClipRect.w);}
+    // Both capture and paint callbacks may be followed immediately by ordinary
+    // ImGui indexed draws. Restore their original VAO (which owns the EBO)
+    // and every GL state touched by the glass pipeline before returning.
+    struct ScopedPanelState {
+        GLint vao=0, program=0, array=0, element=0, active=0;
+        GLint drawFbo=0, readFbo=0, viewport[4]={}, scissor[4]={};
+        GLint tex[2]={}, sampler[2]={};
+        GLint eqRgb=0,eqAlpha=0,srcRgb=0,dstRgb=0,srcAlpha=0,dstAlpha=0,unpack=0;
+        GLboolean blend=0,scissorOn=0;
+        ScopedPanelState(){
+            glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&vao);
+            glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+            glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&array);
+            glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING,&element);
+            glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&drawFbo);
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&readFbo);
+            glGetIntegerv(GL_VIEWPORT,viewport);glGetIntegerv(GL_SCISSOR_BOX,scissor);
+            glGetIntegerv(GL_BLEND_EQUATION_RGB,&eqRgb);glGetIntegerv(GL_BLEND_EQUATION_ALPHA,&eqAlpha);
+            glGetIntegerv(GL_BLEND_SRC_RGB,&srcRgb);glGetIntegerv(GL_BLEND_DST_RGB,&dstRgb);
+            glGetIntegerv(GL_BLEND_SRC_ALPHA,&srcAlpha);glGetIntegerv(GL_BLEND_DST_ALPHA,&dstAlpha);
+            glGetIntegerv(GL_UNPACK_ALIGNMENT,&unpack);
+            blend=glIsEnabled(GL_BLEND);scissorOn=glIsEnabled(GL_SCISSOR_TEST);
+            for(int i=0;i<2;++i){
+                glActiveTexture(GL_TEXTURE0+i);
+                glGetIntegerv(GL_TEXTURE_BINDING_2D,&tex[i]);
+                glGetIntegerv(GL_SAMPLER_BINDING,&sampler[i]);
+            }
+            glActiveTexture(active);
+        }
+        ~ScopedPanelState(){
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER,drawFbo);glBindFramebuffer(GL_READ_FRAMEBUFFER,readFbo);
+            glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+            glScissor(scissor[0],scissor[1],scissor[2],scissor[3]);
+            glBlendEquationSeparate(eqRgb,eqAlpha);
+            glBlendFuncSeparate(srcRgb,dstRgb,srcAlpha,dstAlpha);
+            if(blend)glEnable(GL_BLEND);else glDisable(GL_BLEND);
+            if(scissorOn)glEnable(GL_SCISSOR_TEST);else glDisable(GL_SCISSOR_TEST);
+            glPixelStorei(GL_UNPACK_ALIGNMENT,unpack);
+            for(int i=0;i<2;++i){
+                glActiveTexture(GL_TEXTURE0+i);
+                glBindTexture(GL_TEXTURE_2D,tex[i]);glBindSampler(i,sampler[i]);
+            }
+            glActiveTexture(active);glUseProgram(program);
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ARRAY_BUFFER,array);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,element);
+        }
+        ScopedPanelState(const ScopedPanelState&)=delete;
+        ScopedPanelState& operator=(const ScopedPanelState&)=delete;
+    };
     static void prepare_panel(){
         glBindFramebuffer(GL_FRAMEBUFFER,scene_fbo);glViewport(0,0,pixel_w,pixel_h);
         glBindVertexArray(glass_vao);glBindSampler(0,0);glBindSampler(1,0);
@@ -312,14 +363,14 @@ class RainCanvas final : public lgx::CanvasBackend {
         glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,0);glBlendEquation(GL_FUNC_ADD);
     }
     static void capture(const ImDrawList*,const ImDrawCmd* cmd){
-        prepare_panel();
-        lgx::runPanelCapture(int(reinterpret_cast<intptr_t>(cmd->UserCallbackData))-1,clip(cmd));
-        if(check_gl("panel capture"))++capture_count;
+        {ScopedPanelState restore;prepare_panel();
+        lgx::runPanelCapture(int(reinterpret_cast<intptr_t>(cmd->UserCallbackData))-1,clip(cmd));}
+        if(check_gl("panel capture/restore"))++capture_count;
     }
     static void paint(const ImDrawList*,const ImDrawCmd* cmd){
-        prepare_panel();
-        lgx::runPanelPaint(int(reinterpret_cast<intptr_t>(cmd->UserCallbackData))-1,clip(cmd));
-        if(check_gl("panel paint"))++paint_count;
+        {ScopedPanelState restore;prepare_panel();
+        lgx::runPanelPaint(int(reinterpret_cast<intptr_t>(cmd->UserCallbackData))-1,clip(cmd));}
+        if(check_gl("panel paint/restore"))++paint_count;
     }
 public:
     lgx::Box clipRect() override {auto a=dl()->GetClipRectMin(),b=dl()->GetClipRectMax();return lgx::Box(a.x,a.y,b.x,b.y);}
