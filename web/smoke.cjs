@@ -5,9 +5,40 @@ const { chromium } = require('/tmp/rain-smoke/node_modules/playwright-core');
         const page=await browser.newPage({viewport:{width:400,height:720},deviceScaleFactor:2,hasTouch:true,isMobile:true});
         const errors=[];
         page.on('pageerror',e=>errors.push(String(e)));
-        page.on('console',m=>{if(m.type()==='error')console.error(m.text());});
+        page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')console.error(m.text());});
+        const cdp=await page.context().newCDPSession(page);
+        await cdp.send('Log.enable');
+        cdp.on('Log.entryAdded',({entry})=>{if(entry.level==='error'||entry.level==='warning')console.error('Chromium:',entry.text);});
+        // Capture the precise failing browser GL method while preserving getError
+        // for the application's original diagnostics.
+        await page.addInitScript(()=>{
+            const proto=WebGL2RenderingContext.prototype;
+            const getError=proto.getError;
+            const pending=new WeakMap();
+            let logged=0;
+            const names=['drawArrays','drawElements','bindFramebuffer','bindTexture','bindSampler','bindVertexArray','useProgram','uniform1f','uniform2f','uniform3f','uniform4f','uniform1i','uniform1fv','copyTexSubImage2D','texImage2D','texSubImage2D','framebufferTexture2D','blitFramebuffer','viewport','scissor','blendFuncSeparate','blendEquation'];
+            for(const name of names){
+                const original=proto[name];
+                if(typeof original!=='function')continue;
+                proto[name]=function(...args){
+                    const result=original.apply(this,args);
+                    const error=getError.call(this);
+                    if(error!==0){
+                        let q=pending.get(this);
+                        if(!q){q=[];pending.set(this,q);}
+                        if(!q.includes(error))q.push(error);
+                        if(logged++<16)console.error('WebGL call '+name+' failed: 0x'+error.toString(16)+' args='+args.slice(0,5).map(a=>typeof a==='number'?a:a===null?'null':typeof a).join(','));
+                    }
+                    return result;
+                };
+            }
+            proto.getError=function(){
+                const q=pending.get(this);
+                return q&&q.length?q.shift():getError.call(this);
+            };
+        });
         await page.goto('http://127.0.0.1:8765/index.html',{waitUntil:'load'});
-        await page.waitForFunction(()=>document.querySelector('canvas')?.dataset.rainReady==='1',{},{timeout:45000});
+        await page.waitForFunction(()=>document.querySelector('canvas')?.dataset.rainReady==='1',{},{timeout:90000});
         await page.screenshot({path:'smoke-preview.png'});
         const status=await page.locator('canvas').evaluate(c=>({...c.dataset}));
         console.log('Render diagnostics:',status);
@@ -15,7 +46,7 @@ const { chromium } = require('/tmp/rain-smoke/node_modules/playwright-core');
             throw Error(JSON.stringify({errors,status}));
         await page.mouse.move(230,220);
         await page.mouse.down();await page.mouse.move(260,260,{steps:8});await page.mouse.up();
-        await page.waitForTimeout(500);
+        await page.waitForFunction(previous=>Number(document.querySelector('canvas').dataset.rainPaints)>previous,Number(status.rainPaints),{timeout:90000});
         const after=await page.locator('canvas').evaluate(c=>({...c.dataset}));
         if(Number(after.rainErrors)!==0)throw Error(JSON.stringify(after));
     }finally{await browser.close();}

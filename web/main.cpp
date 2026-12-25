@@ -308,7 +308,8 @@ class RainCanvas final : public lgx::CanvasBackend {
     static void prepare_panel(){
         glBindFramebuffer(GL_FRAMEBUFFER,scene_fbo);glViewport(0,0,pixel_w,pixel_h);
         glBindVertexArray(glass_vao);glBindSampler(0,0);glBindSampler(1,0);
-        glActiveTexture(GL_TEXTURE0);glBlendEquation(GL_FUNC_ADD);
+        glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,0);
+        glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,0);glBlendEquation(GL_FUNC_ADD);
     }
     static void capture(const ImDrawList*,const ImDrawCmd* cmd){
         prepare_panel();

@@ -76,7 +76,7 @@ jobs:
           cat > /tmp/shell.html <<'EOF'
           <!doctype html>
           <html lang="zh-CN">
-          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Cache-Control" content="no-cache"><title>Rain-IMGUI · LiquidGlass-Cpp</title>
+          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Cache-Control" content="no-cache"><link rel="icon" href="data:,"><title>Rain-IMGUI · LiquidGlass-Cpp</title>
           <style>html,body{margin:0;padding:0;background:#22262e;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}#canvas{position:fixed;inset:0;display:block;width:100%!important;height:100%!important;touch-action:none;outline:none;border:0}</style></head>
           <body><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
           <script>var Module={canvas:document.getElementById('canvas')};</script>
