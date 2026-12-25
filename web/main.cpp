@@ -128,7 +128,7 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性络电池辅助功能菜单栏桌面程序坞聚焦墙纸锁定屏幕管理连接附近设备选择方式调整系统项自义的颜色亮度效果和权限服务虚拟专源搜索结个化背景本地账户动浅深液态玻璃透明默认图标小组件样状已开启关闭名称未模数据我允许预览注输出量提醒界于机更新力紫红橙绿石墨中大滚时始终跳到下一页点按位置主题文高夹窗口侧边条节夜麦克风分析改进以太低减弱藏建议当前·演恢复系统设置");
+    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限本地预览动浅深强状态已开启关闭名称未模拟数据我允许专注输出量提醒界面于机更新力主题窗口壁纸液玻璃节夜位服务麦克风分析改进恢复系统设置");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
     config.OversampleH=1;
@@ -401,11 +401,11 @@ static void frame(){
     lgx::Surface surf;surf.width=logical_w;surf.height=logical_h;surf.pixelScaleX=io.DisplayFramebufferScale.x;surf.pixelScaleY=io.DisplayFramebufferScale.y;lgx::setSurface(surf);
     lgx::PointerState pointer;pointer.x=io.MousePos.x;pointer.y=io.MousePos.y;pointer.down=ImGui::IsMouseDown(0);pointer.pressed=ImGui::IsMouseClicked(0);pointer.released=ImGui::IsMouseReleased(0);lgx::setPointer(pointer);
     mac.systemDark=browser_dark()!=0;
-    const float width=std::max(1.f,std::min(mac.zoom?1000.f:820.f,logical_w-(mac.zoom?8.f:24.f)));
-    const float height=std::max(1.f,std::min(mac.zoom?820.f:620.f,logical_h-(mac.zoom?8.f:24.f)));
+    const float width=std::max(1.f,std::min(mac.zoom?1000.f:760.f,logical_w-(mac.zoom?8.f:24.f)));
+    const float height=std::max(1.f,std::min(mac.zoom?720.f:490.f,logical_h-(mac.zoom?8.f:24.f)));
     if(panel_pos.x<0)panel_pos=ImVec2((logical_w-width)*.5f,(logical_h-height)*.5f);
     ImVec2 m=io.MousePos;
-    if(!closed&&pointer.pressed&&m.x>panel_pos.x+std::min(width*.80f,(width>=620?205.f:width>=460?162.f:width>=340?128.f:105.f)+67.f)&&m.x<panel_pos.x+width&&m.y>panel_pos.y&&m.y<panel_pos.y+44){dragging=true;drag_offset=ImVec2(m.x-panel_pos.x,m.y-panel_pos.y);}
+    if(!closed&&pointer.pressed&&m.x>panel_pos.x+75&&m.x<panel_pos.x+width&&m.y>panel_pos.y&&m.y<panel_pos.y+44){dragging=true;drag_offset=ImVec2(m.x-panel_pos.x,m.y-panel_pos.y);}
     if(!pointer.down)dragging=false;
     if(dragging)panel_pos=ImVec2(m.x-drag_offset.x,m.y-drag_offset.y);
     panel_pos.x=std::clamp(panel_pos.x,0.f,std::max(0.f,logical_w-width));panel_pos.y=std::clamp(panel_pos.y,0.f,std::max(0.f,logical_h-height));
