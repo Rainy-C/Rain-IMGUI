@@ -1,0 +1,37 @@
+name: Android source bundle
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'ui/**'
+      - '.github/workflows/android-source.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package native sources and pinned glass
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bundle/jni/src/ui bundle/jni/third_party/liquidglass
+          cp android/main.cpp android/rain_touch.h bundle/jni/src/
+          cp android/Android.mk android/Application.mk bundle/jni/
+          cp ui/*.h bundle/jni/src/ui/
+          git init /tmp/rain-native-glass
+          git -C /tmp/rain-native-glass remote add origin https://github.com/SilentEaves/LiquidGlass-Cpp.git
+          git -C /tmp/rain-native-glass fetch --depth 1 origin b7df81d8f8ed9eec718427afb46a6ed51c7ba46d
+          git -C /tmp/rain-native-glass checkout --detach FETCH_HEAD
+          find /tmp/rain-native-glass -maxdepth 1 -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.cpp' -o -name LICENSE -o -name NOTICE \) -exec cp {} bundle/jni/third_party/liquidglass/ \;
+          sed -i 's/ -latomic//g' bundle/jni/Android.mk
+          for f in main.cpp rain_touch.h ui/mac_settings.h ui/motion.h; do test -s "bundle/jni/src/$f"; done
+          for f in Context.cpp Shaders.cpp GlassPanel.cpp Runtime.cpp ColorAdapter.cpp SpringSim.cpp GlassUI.h; do test -s "bundle/jni/third_party/liquidglass/$f"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rain-Android-Native-Sources
+          path: bundle/
+          if-no-files-found: error
