@@ -86,9 +86,9 @@ jobs:
           <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Cache-Control" content="no-cache"><link rel="icon" href="data:,"><title>Rain-IMGUI · 系统设置</title>
           <style>html,body{margin:0;padding:0;background:#22262e;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}#canvas{position:fixed;inset:0;display:block;width:100%!important;height:100%!important;touch-action:none;outline:none;border:0}</style></head>
           <body><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
-          <div id="rain-loading" role="status" style="position:fixed;inset:0;display:grid;place-items:center;color:#f4f4f6;font:14px system-ui;pointer-events:none;background:#22262e"><div style="text-align:center"><div style="font-size:21px;font-weight:600;margin-bottom:12px">Rain UI</div><div id="rain-progress">正在加载系统设置…</div></div></div>
-          <style>#rain-loading[hidden]{display:none!important}</style>
-          <script>var Module={canvas:document.getElementById('canvas'),setStatus:function(t){var p=document.getElementById('rain-progress');if(t&&p)p.textContent=t;},onAbort:function(){document.getElementById('rain-progress').textContent='加载失败，请刷新页面';}};</script>
+          <div id="rain-loading" role="status" style="position:fixed;inset:0;display:grid;place-items:center;color:#f4f4f6;font:14px system-ui;pointer-events:none;background:#22262e"><div style="text-align:center"><div style="font-size:21px;font-weight:600;margin-bottom:12px">Rain UI</div><div class="rain-spinner" aria-hidden="true"></div><div id="rain-progress">正在加载系统设置…</div></div></div>
+          <style>#rain-loading[hidden]{display:none!important}.rain-spinner{width:22px;height:22px;margin:0 auto 15px;border:2px solid #ffffff28;border-top-color:#eee;border-radius:50%;animation:rain-spin .8s linear infinite}@keyframes rain-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.rain-spinner{animation:none}}</style>
+          <script>var Module={canvas:document.getElementById('canvas'),setStatus:function(t){var p=document.getElementById('rain-progress');if(t&&p)p.textContent=/downloading|loading/i.test(t)?'正在加载资源…':/prepar|compil/i.test(t)?'正在初始化界面…':'正在加载系统设置…';},onAbort:function(){document.getElementById('rain-progress').textContent='加载失败，请刷新页面';}};</script>
           {{{ SCRIPT }}}
           </body></html>
           EOF
@@ -121,7 +121,9 @@ jobs:
         if: always()
         with:
           name: Rain-IMGUI-Smoke-Screenshot
-          path: smoke-preview.png
+          path: |
+            smoke-preview.png
+            smoke-motion.png
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:

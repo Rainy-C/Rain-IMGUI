@@ -404,6 +404,12 @@ static float brightnessView=.72f,nightView=0.f;
 static GLuint thumbnailTex=0,thumbnailFbo=0;
 static int thumbW=0,thumbH=0;
 static bool thumbnailReady=false,captureThumbnail=false;
+// 1 close, 2 minimize, 3 restore. Zoom uses live window geometry instead.
+static int windowMotion=0;
+static float windowTime=0,zoomTime=1,dockTime=1;
+static ImVec2 motionPos,motionSize,zoomFromPos,zoomFromSize;
+static bool zoomMoving=false;
+static float captureX=0,captureY=0,captureW=0,captureH=0;
 static bool previous_dark=false;
 EM_JS(void, publish_scroll_status,(float scroll,float maximum,int page),{
     Module.canvas.dataset.rainScroll=String(scroll);
@@ -460,8 +466,8 @@ static bool init_components(){
 // a small GPU texture. No readback, browser screenshot, or extra render pass.
 static void capture_window_thumbnail(float x,float y,float w,float h){
     if(!scene_ok||w<1||h<1)return;
-    thumbW=std::max(1,int(240.f*std::min(1.f,w/h)));
-    thumbH=std::max(1,int(240.f*std::min(1.f,h/w)));
+    thumbW=std::max(1,int(960.f*std::min(1.f,w/h)));
+    thumbH=std::max(1,int(960.f*std::min(1.f,h/w)));
     if(!thumbnailTex)glGenTextures(1,&thumbnailTex);
     if(!thumbnailFbo)glGenFramebuffers(1,&thumbnailFbo);
     GLint active=0,texture=0,read=0,draw=0;
@@ -486,11 +492,49 @@ static void capture_window_thumbnail(float x,float y,float w,float h){
     if(scissor)glEnable(GL_SCISSOR_TEST);
     thumbnailReady=complete&&check_gl("Dock thumbnail");
 }
+EM_JS(void, publish_motion,(int kind,float time,float zoom,float page,float theme,float scrollbar),{
+    const d=Module.canvas.dataset;
+    d.rainMotion=String(kind);d.rainMotionTime=String(time);d.rainZoomMotion=String(zoom);d.rainPageFade=String(page);d.rainThemeMotion=String(theme);d.rainScrollbarAlpha=String(scrollbar);
+});
 EM_JS(void, display_preview,(float brightness,float warmth),{
     const c=Module.canvas;
     const v='brightness('+brightness.toFixed(3)+') sepia('+warmth.toFixed(3)+')';
     if(c.style.filter!==v)c.style.filter=v;
 });
+static void draw_window_motion(float dt){
+    if(!windowMotion||!thumbnailReady)return;
+    using namespace rain::mac;
+    const bool restore=windowMotion==3,mini=windowMotion==2||restore;
+    float duration=mini?.52f:.29f;
+    windowTime=std::min(duration,windowTime+dt);
+    float u=rain::motion::unit(windowTime/duration);
+    float p=rain::motion::ease(restore?1.f-u:u);
+    float endW=mini?std::min(64.f,43.f*motionSize.x/std::max(1.f,motionSize.y)):motionSize.x*.86f;
+    float endH=mini?endW*motionSize.y/std::max(1.f,motionSize.x):motionSize.y*.86f;
+    float endX=mini?(logical_w-endW)*.5f:motionPos.x+(motionSize.x-endW)*.5f;
+    float endY=mini?logical_h-15.f-58.f+(50.f-endH)*.5f:motionPos.y+(motionSize.y-endH)*.5f;
+    float x=rain::motion::lerp(motionPos.x,endX,p),y=rain::motion::lerp(motionPos.y,endY,p);
+    float width=rain::motion::lerp(motionSize.x,endW,p),height=rain::motion::lerp(motionSize.y,endH,p);
+    float opacity=mini?1.f-.15f*p:1.f-p;
+    auto* d=ImGui::GetForegroundDrawList();
+    // Curved narrowing toward the Dock gives a restrained genie-like effect.
+    // Each strip samples the corresponding part of the actual window texture.
+    if(mini){
+        float bend=std::sin(p*3.14159265f)*.24f;
+        constexpr int strips=24;
+        auto edge=[&](float v,float sign){
+            float squeeze=1.f-bend*v*v;
+            float cx=x+width*.5f+(logical_w*.5f-(x+width*.5f))*bend*v;
+            return pt(cx+sign*width*.5f*squeeze,y+height*v);
+        };
+        for(int i=0;i<strips;i++){
+            float v0=float(i)/strips,v1=float(i+1)/strips;
+            d->AddImageQuad((ImTextureID)(intptr_t)thumbnailTex,edge(v0,-1),edge(v0,1),edge(v1,1),edge(v1,-1),
+                pt(0,1-v0),pt(1,1-v0),pt(1,1-v1),pt(0,1-v1),IM_COL32(255,255,255,int(255*opacity)));
+        }
+    }else d->AddImageRounded((ImTextureID)(intptr_t)thumbnailTex,pt(x,y),pt(x+width,y+height),pt(0,1),pt(1,0),IM_COL32(255,255,255,int(255*opacity)),9);
+    if(u>=1.f){if(restore){closed=false;mac.minimized=false;}windowMotion=0;windowTime=0;}
+}
 static void frame(){
     sync_canvas();ImGuiIO& io=ImGui::GetIO();
     double now=emscripten_get_now();io.DeltaTime=last_frame>0?std::clamp(float((now-last_frame)/1000),.001f,.1f):1.f/60.f;last_frame=now;
@@ -504,8 +548,15 @@ static void frame(){
     float height=mac.zoom?logical_h:std::min(normalSize.y,logical_h);
     if(mac.zoom)panel_pos=ImVec2(0,0);
     else if(panel_pos.x<0)panel_pos=ImVec2((logical_w-width)*.5f,(logical_h-height)*.5f);
+    if(zoomMoving){
+        zoomTime=std::min(.38f,zoomTime+io.DeltaTime);float p=rain::motion::ease(zoomTime/.38f);
+        ImVec2 target=mac.zoom?ImVec2(0,0):normalPos;
+        width=rain::motion::lerp(zoomFromSize.x,width,p);height=rain::motion::lerp(zoomFromSize.y,height,p);
+        panel_pos=ImVec2(rain::motion::lerp(zoomFromPos.x,target.x,p),rain::motion::lerp(zoomFromPos.y,target.y,p));
+        if(zoomTime>=.38f)zoomMoving=false;
+    }
     ImVec2 mouse=io.MousePos;
-    if(!closed&&!mac.zoom&&pointer.pressed){
+    if(!closed&&!mac.zoom&&!zoomMoving&&pointer.pressed){
         float rx=mouse.x-panel_pos.x,ry=mouse.y-panel_pos.y;
         resizeEdges=0;
         if(rx>=-4&&rx<=width+4&&ry>=-4&&ry<=height+4){
@@ -564,20 +615,30 @@ static void frame(){
         panel.optics.blurPx=mac.transparency?21:13;panel.optics.spectral=0;
         panel.optics.colorBoost=mac.tint;panel.optics.saturation=mac.tint?1.23f:.12f;
         panel.surfaceMode=lgx::SurfaceMode::Overlay;
-        panel.surface=previous_dark?lgx::Rgba(.03f,.05f,.09f,.10f):lgx::Rgba(1,1,1,.035f);
+        float shade=mac.shade;
+        panel.surface=lgx::Rgba(1.f-.97f*shade,1.f-.95f*shade,1.f-.91f*shade,.035f+.065f*shade);
         panel.edgeOn=false;panel.shadowOn=false;panel.shadow.radiusDp=24;
         dl->PushClipRectFullScreen();lgx::drawPanel(panel,area);dl->PopClipRect();
         int action=rain::mac::draw(mac,area.left,area.top,width,height);
-        if(action==1||action==2){
-            captureThumbnail=action==2;closed=true;mac.minimized=action==2;dragging=false;resizeEdges=0;mac.searchX=mac.searchY=mac.searchW=mac.searchH=0;
+        if((action==1||action==2)&&!zoomMoving){
+            captureThumbnail=true;thumbnailReady=false;
+            captureX=panel_pos.x;captureY=panel_pos.y;captureW=width;captureH=height;
+            motionPos=panel_pos;motionSize=ImVec2(width,height);windowMotion=action;windowTime=0;dockTime=0;
+            closed=true;mac.minimized=action==2;dragging=false;resizeEdges=0;mac.searchX=mac.searchY=mac.searchW=mac.searchH=0;
             if(action==1){rain::mac::choosePage(mac,4);mac.changedPage=true;mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
         }
-        if(action==3){if(!mac.zoom){normalPos=panel_pos;mac.zoom=true;}else{mac.zoom=false;panel_pos=normalPos;}dragging=false;resizeEdges=0;}
+        if(action==3&&!zoomMoving){
+            zoomFromPos=panel_pos;zoomFromSize=ImVec2(width,height);zoomMoving=true;zoomTime=0;
+            if(!mac.zoom){normalPos=panel_pos;mac.zoom=true;}else{mac.zoom=false;panel_pos=normalPos;}
+            dragging=false;resizeEdges=0;
+        }
         ImGui::End();
     }else{
         mac.searchW=mac.searchH=0;
         const float dockW=mac.minimized?78.f:55.f,dockH=58.f;
-        ImGui::SetNextWindowPos(ImVec2(logical_w*.5f,logical_h-15),ImGuiCond_Always,ImVec2(.5f,1));
+        dockTime=std::min(.42f,dockTime+io.DeltaTime);
+        float dockBounce=std::sin(dockTime/.42f*3.14159265f)*10.f;
+        ImGui::SetNextWindowPos(ImVec2(logical_w*.5f,logical_h-15-dockBounce),ImGuiCond_Always,ImVec2(.5f,1));
         ImGui::SetNextWindowSize(ImVec2(dockW,dockH),ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0);
         ImGui::Begin("###dock",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
@@ -593,21 +654,26 @@ static void frame(){
             icon(d,4,o.x+dockW-22,o.y+29,18);
         }else icon(d,4,o.x+(dockW-40)*.5f,o.y+7,40);
         d->AddCircleFilled(pt(o.x+dockW*.5f,o.y+dockH-4),1.5f,color(65,65,69));d->PopClipRect();
-        if(hit("##dock-launch",o.x,o.y,dockW,dockH)){closed=false;mac.minimized=false;}
+        if(hit("##dock-launch",o.x,o.y,dockW,dockH)&&windowMotion==0){
+            if(thumbnailReady){motionPos=panel_pos;motionSize=ImVec2(width,height);windowMotion=3;windowTime=0;dockTime=0;}
+            else{closed=false;mac.minimized=false;}
+        }
         ImGui::End();
     }
+    if(closed)draw_window_motion(io.DeltaTime);
     brightnessView=rain::mac::approach(brightnessView,mac.brightness,io.DeltaTime,12);
     nightView=rain::mac::approach(nightView,mac.night?1.f:0.f,io.DeltaTime,10);
     // A canvas-wide post-composition filter reliably affects every pixel,
     // including wallpaper, glass, controls, and text, without changing device settings.
     display_preview(.25f+brightnessView*.95f,nightView*.52f);
     publish_window_state(panel_pos.x,panel_pos.y,width,height,closed?(mac.minimized?2:1):(mac.zoom?3:0),mac.searchX,mac.searchY,mac.searchW,mac.searchH,mac.search,mac.detail,thumbnailReady?1:0);
+    publish_motion(windowMotion,windowTime,zoomMoving?zoomTime:1.f,mac.fade,mac.shade,mac.scrollbarAlpha);
     publish_scroll_status(mac.bodyScroll,mac.bodyMax,mac.page);
     ImGui::Render();
     if(!ensure_scene()){publish_render_status(0,render_errors,capture_count,paint_count);return;}
     draw_wallpaper();check_gl("wallpaper");
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());check_gl("imgui");
-    if(captureThumbnail){capture_window_thumbnail(panel_pos.x,panel_pos.y,width,height);captureThumbnail=false;}
+    if(captureThumbnail){capture_window_thumbnail(captureX,captureY,captureW,captureH);captureThumbnail=false;if(!thumbnailReady){windowMotion=0;windowTime=0;}}
     present_scene();
     static int frame_count=0;
     if(++frame_count%15==0){publish_render_status(image_ready&&scene_ok,render_errors,capture_count,paint_count);if(image_ready&&scene_ok)ready_ui();}
