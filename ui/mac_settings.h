@@ -26,7 +26,7 @@ inline bool hit(const char* id,float x,float y,float w,float h){
     ImGui::SetCursorScreenPos(pt(x,y));return ImGui::InvisibleButton(id,pt(std::max(1.f,w),std::max(1.f,h)));
 }
 struct State {
-    int page=4, appearance=0, accent=0, sizeChoice=1;
+    int detail=0, page=4, appearance=0, accent=0, sizeChoice=1;
     bool systemDark=false, zoom=false, minimized=false;
     float shade=0, selectY=-1, fade=1;
     bool changedPage=false;
@@ -72,7 +72,13 @@ inline void icon(ImDrawList* d,int k,float x,float y,float s){
         pt((k*cell+.5f)/width,.5f/cell),
         pt(((k+1)*cell-.5f)/width,1.f-.5f/cell));
 }
-inline void choosePage(State& s,int i){if(s.page!=i){s.page=i;s.fade=0;s.bodyScroll=0;s.touchArmed=false;s.touchDragging=false;s.touchVelocity=0;s.changedPage=true;}}
+inline void resetContent(State& s){s.fade=0;s.bodyScroll=0;s.touchArmed=false;s.touchDragging=false;s.touchVelocity=0;s.changedPage=true;}
+inline void choosePage(State& s,int i){if(s.page!=i||s.detail){s.page=i;s.detail=0;resetContent(s);}}
+inline void openDetail(State& s,int detail){s.detail=detail;resetContent(s);}
+inline const char* pageTitle(const State& s){return s.detail==1?"账户信息":s.detail==2?"关于本机":names[s.page];}
+inline void chevron(ImDrawList* d,float x,float y,ImU32 c,bool back=false){
+    float sign=back?-1.f:1.f;d->AddLine(pt(x-2*sign,y-4),pt(x+2*sign,y),c,1.3f);d->AddLine(pt(x+2*sign,y),pt(x-2*sign,y+4),c,1.3f);
+}
 inline void finishChild(float x,float y,float extent,float& scroll){
     ImGui::SetCursorScreenPos(pt(x+1,y+extent));ImGui::Dummy(pt(1,1));
     ImGuiIO& io=ImGui::GetIO();
@@ -88,39 +94,35 @@ inline void sidebar(State& s,const Palette& p,float x,float y,float w,float h){
     ImDrawList* d=ImGui::GetWindowDrawList();ImVec2 o=ImGui::GetCursorScreenPos();
     float ox=o.x+5,oy=o.y,ww=w-10;
     s.searchX=ox;s.searchY=oy+2;s.searchW=ww;s.searchH=25;
-    if(ImGui::GetIO().MouseSource==ImGuiMouseSource_TouchScreen){
-        d->AddRectFilled(pt(ox,oy+2),pt(ox+ww,oy+27),p.track,6);
-        d->PushClipRect(pt(ox+19,oy+2),pt(ox+ww-3,oy+27),true);
-        text(d,ox+20,oy+8,s.search[0]?s.search:"搜索",s.search[0]?p.text:p.muted,11);d->PopClipRect();
-    }else{
-        ImGui::SetCursorScreenPos(pt(ox,oy+2));ImGui::SetNextItemWidth(ww);
-        ImGui::PushStyleColor(ImGuiCol_FrameBg,p.track);ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,p.track);
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive,p.track);ImGui::PushStyleColor(ImGuiCol_Text,p.text);ImGui::PushStyleColor(ImGuiCol_TextDisabled,p.muted);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,6.f);ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,pt(20,5));
-        if(ImGui::InputTextWithHint("##search","搜索",s.search,sizeof(s.search)))s.selectY=-1;
-        ImGui::PopStyleVar(2);ImGui::PopStyleColor(5);
-    }
+    // Browser uses a real positioned input for IME, paste, and selection.
+    // The field background, glyph, and unfocused text remain native ImGui.
+    d->AddRectFilled(pt(ox,oy+2),pt(ox+ww,oy+27),p.track,6);
+    d->PushClipRect(pt(ox+19,oy+2),pt(ox+ww-3,oy+27),true);
+    text(d,ox+20,oy+8,s.search[0]?s.search:"搜索",s.search[0]?p.text:p.muted,11);d->PopClipRect();
     d->AddCircle(pt(ox+8,oy+13),3.5f,p.muted,16,1.15f);d->AddLine(pt(ox+10.5f,oy+15.5f),pt(ox+14,oy+19),p.muted,1.15f);
     float first=oy+35;
     if(!s.search[0]){
-        float avatar=30.f,cy=first+avatar*.5f+1,cx=ox+avatar*.5f+2;
+        if(hit("##account",ox,first-2,ww,36))openDetail(s,1);
+        if(ImGui::IsItemHovered()||s.detail==1)d->AddRectFilled(pt(ox,first-2),pt(ox+ww,first+34),p.hover,5);
+        float avatar=28.f,cy=first+avatar*.5f+1,cx=ox+avatar*.5f+2;
         if(avatarTexture){
             float u=std::min(1.f,1.f/avatarAspect)*.5f,v=std::min(1.f,avatarAspect)*.5f;
             d->AddImageRounded(avatarTexture,pt(cx-avatar*.5f,cy-avatar*.5f),pt(cx+avatar*.5f,cy+avatar*.5f),pt(.5f-u,.5f-v),pt(.5f+u,.5f+v),IM_COL32_WHITE,avatar*.5f);
         }else d->AddCircleFilled(pt(cx,cy),avatar*.5f,color(104,141,186));
         text(d,ox+avatar+7,first+1,"Rain",p.text,12);text(d,ox+avatar+7,first+16,"本地账户",p.muted,10);
+        chevron(d,ox+ww-5,first+15,p.muted);
         first+=avatar+10;
     }
     float step=28;const int order[]={0,1,4,5,6,2,3,7};float offsets[8]={};bool visible[8]={};float off=0;
     for(int j=0;j<8;j++){int i=order[j];if(!matches(s,i))continue;if(!s.search[0]&&(j==2||j==5))off+=5;offsets[i]=off;visible[i]=true;off+=step;}
-    if(visible[s.page]){
+    if(!s.detail&&visible[s.page]){
         float target=offsets[s.page];if(s.selectY<0)s.selectY=target;s.selectY=approach(s.selectY,target,ImGui::GetIO().DeltaTime,26);
         d->AddRectFilled(pt(ox,first+s.selectY),pt(ox+ww,first+s.selectY+step-2),mix(color(82,119,167,48),color(138,157,185,73),s.shade),5);
     }
     for(int j=0;j<8;j++){
         int i=order[j];if(!visible[i])continue;float yy=first+offsets[i];ImGui::PushID(i);
         if(hit("##nav",ox,yy,ww,step-2))choosePage(s,i);
-        if(ImGui::IsItemHovered()&&s.page!=i)d->AddRectFilled(pt(ox,yy),pt(ox+ww,yy+step-2),p.hover,6);
+        if(ImGui::IsItemHovered()&&(s.page!=i||s.detail))d->AddRectFilled(pt(ox,yy),pt(ox+ww,yy+step-2),p.hover,6);
         icon(d,i,ox+3,yy+(step-2-22)*.5f,22);
         d->PushClipRect(pt(ox+28,yy),pt(ox+ww-1,yy+step-2),true);
         text(d,ox+28,yy+(step-2-12)*.5f,names[i],p.text,w<150?11.f:12.f);
@@ -217,9 +219,25 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
     ImDrawList* d=ImGui::GetWindowDrawList();ImVec2 o=ImGui::GetCursorScreenPos();
     float dt=ImGui::GetIO().DeltaTime;s.fade=approach(s.fade,1.f,dt,18);
     float pad=w>=400?24.f:12.f;
-    float xx=o.x+pad+(1-s.fade)*3, yy=o.y+3, ww=w-2*pad-(1-s.fade)*3-8.f;
+    float ww=std::max(1.f,std::min(520.f,w-2*pad-8.f));
+    float xx=o.x+(w-8.f-ww)*.5f+(1-s.fade)*3;
+    // Keep short pages visually centered in large windows without adding fake settings.
+    float topGap=(s.page==4&&!s.detail)?3.f:std::clamp((h-300.f)*.12f,3.f,42.f);
+    float yy=o.y+topGap;
     ImGui::PushID(s.page);
-    switch(s.page){
+    if(s.detail){
+        float boxH=88;
+        card(d,p,xx,yy,ww,boxH);
+        if(s.detail==1&&avatarTexture){
+            float u=std::min(1.f,1.f/avatarAspect)*.5f,v=std::min(1.f,avatarAspect)*.5f;
+            d->AddImageRounded(avatarTexture,pt(xx+(ww-42)*.5f,yy+8),pt(xx+(ww+42)*.5f,yy+50),pt(.5f-u,.5f-v),pt(.5f+u,.5f+v),IM_COL32_WHITE,21);
+        }else icon(d,4,xx+(ww-42)*.5f,yy+8,42);
+        centered(d,xx,yy+55,ww,s.detail==1?"Rain":"Rain UI",p.text,15);yy+=boxH+15;
+        card(d,p,xx,yy,ww,102);
+        if(s.detail==1){info(d,p,xx,yy,ww,"账户名称","Rain");info(d,p,xx,yy+34,ww,"账户类型","本地演示");info(d,p,xx,yy+68,ww,"登录状态","无需登录");}
+        else{info(d,p,xx,yy,ww,"本机名称","Rain UI");info(d,p,xx,yy+34,ww,"运行环境","ImGui");info(d,p,xx,yy+68,ww,"版本","1.7");}
+        divider(d,p,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);yy+=102;
+    }else switch(s.page){
     case 0:
         card(d,p,xx,yy,ww,68);toggle(s,p,d,0,"无线局域网",s.wifi,xx,yy,ww);divider(d,p,xx,yy+34,ww);info(d,p,xx,yy+34,ww,"连接状态",s.wifi?"已开启":"已关闭");yy+=80;
         text(d,xx+2,yy,"网络",p.muted,12);yy+=18;
@@ -233,7 +251,9 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
     case 3:
         card(d,p,xx,yy,ww,154);slider(p,d,"输出音量",s.volume,xx,yy,ww);divider(d,p,xx,yy+60,ww);slider(p,d,"提醒音量",s.alert,xx,yy+60,ww);divider(d,p,xx,yy+120,ww);toggle(s,p,d,5,"界面音效",s.sound,xx,yy+120,ww);yy+=154;break;
     case 4:
-        card(d,p,xx,yy,ww,102);info(d,p,xx,yy,ww,"本机名称","Rain UI");divider(d,p,xx,yy+34,ww);toggle(s,p,d,6,"自动更新",s.updates,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,7,"接力",s.handoff,xx,yy+68,ww);yy+=116;
+        card(d,p,xx,yy,ww,102);if(hit("##about",xx,yy,ww,34))openDetail(s,2);
+        if(ImGui::IsItemHovered())d->AddRectFilled(pt(xx,yy),pt(xx+ww,yy+34),p.hover,7,ImDrawFlags_RoundCornersTop);
+        info(d,p,xx,yy,ww-13,"本机名称","Rain UI");chevron(d,xx+ww-11,yy+17,p.muted);divider(d,p,xx,yy+34,ww);toggle(s,p,d,6,"自动更新",s.updates,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,7,"接力",s.handoff,xx,yy+68,ww);yy+=116;
         text(d,xx+3,yy,"滚动测试",p.muted,12);yy+=22;
         for(int i=0;i<60;++i){
             // Read-only test rows, not additional system features.
@@ -259,7 +279,7 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
         card(d,p,xx,yy,ww,102);toggle(s,p,d,12,"定位服务",s.location,xx,yy,ww);divider(d,p,xx,yy+34,ww);toggle(s,p,d,13,"麦克风",s.microphone,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,14,"分析与改进",s.analytics,xx,yy+68,ww);yy+=102;break;
     }
     // Additional read-only simulated details, without adding pages or system permissions.
-    if(s.page!=4&&s.page!=5){
+    if(!s.detail&&s.page!=4&&s.page!=5){
         yy+=14;
         const char* group="详细信息";
         if(s.page==0)group="网络详情";else if(s.page==1)group="设备详情";
@@ -322,8 +342,9 @@ inline int draw(State& s,float x,float y,float w,float h){
     d->AddLine(pt(x+side,y+.5f),pt(x+side,y+h-.5f),p.line,.7f);
     d->AddLine(pt(x+side+1,y+top-.5f),pt(x+w-1,y+top-.5f),p.line,.65f);
     d->AddRect(pt(x+.5f,y+.5f),pt(x+w-.5f,y+h-.5f),mix(color(0,0,0,31),color(255,255,255,34),s.shade),10,0,.8f);
-    text(d,x+side+15,y+9,names[s.page],p.text,16);
-    text(d,x+side+15.35f,y+9,names[s.page],alpha(p.text,.6f),16);
+    float titleX=x+side+(s.detail?39.f:15.f);
+    text(d,titleX,y+9,pageTitle(s),p.text,16);
+    text(d,titleX+.35f,y+9,pageTitle(s),alpha(p.text,.6f),16);
     d->PopClipRect();
     int action=0;const ImU32 dots[]={color(255,95,87),color(255,189,46),color(39,201,63)};
     for(int i=0;i<3;++i){ImGui::PushID(i);
@@ -336,6 +357,11 @@ inline int draw(State& s,float x,float y,float w,float h){
             if(i==0){d->AddLine(pt(cx-2,cy-2),pt(cx+2,cy+2),c,1);d->AddLine(pt(cx-2,cy+2),pt(cx+2,cy-2),c,1);}
             if(i==2)d->AddLine(pt(cx,cy-2.5f),pt(cx,cy+2.5f),c,1);}
         ImGui::PopID();
+    }
+    if(s.detail){
+        if(hit("##back",x+side+5,y+4,28,29))openDetail(s,0);
+        if(ImGui::IsItemHovered())d->AddRectFilled(pt(x+side+5,y+4),pt(x+side+33,y+33),p.hover,6);
+        chevron(d,x+side+19,y+18,p.text,true);
     }
     sidebar(s,p,x+4,y+top,side-8,std::max(1.f,h-top-5));
     content(s,p,x+side+1,y+top+5,w-side-2,std::max(1.f,h-top-9));

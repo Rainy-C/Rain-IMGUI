@@ -56,23 +56,25 @@ EM_JS(void, install_input, (), {
     c.tabIndex=0;
     const buttons=[0,2,1,3,4];
     let activeTouch=null;
-    const keyboard=document.createElement("input");keyboard.type="search";keyboard.autocomplete="off";keyboard.style.cssText="position:fixed;left:-100px;top:0;width:1px;height:1px;opacity:0;";document.body.appendChild(keyboard);
-    keyboard.addEventListener("input",()=>{_rain_search_reset();for(const ch of keyboard.value)_rain_search_append(ch.codePointAt(0));});
+    const keyboard=document.createElement("input");keyboard.type="text";keyboard.id="rain-search-input";keyboard.autocomplete="off";keyboard.setAttribute("aria-label","搜索系统设置");
+    keyboard.style.cssText="position:fixed;z-index:5;display:none;box-sizing:border-box;padding:0;border:0;outline:none;background:transparent;color:transparent;caret-color:#888;font:16px system-ui;transform-origin:top left;";
+    document.body.appendChild(keyboard);
+    const sync=()=>{_rain_search_reset();for(const ch of keyboard.value)_rain_search_append(ch.codePointAt(0));};
+    keyboard.addEventListener("input",sync);keyboard.addEventListener("compositionend",sync);
+    keyboard.addEventListener("paste",()=>queueMicrotask(sync));
     keyboard.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key==="Escape"){keyboard.blur();c.focus({preventScroll:true});}});
+    keyboard.addEventListener("focus",()=>_rain_focus(0));
+    keyboard.addEventListener("blur",()=>_rain_focus(1));
     function pointer(e,button,down) {
         const r=c.getBoundingClientRect();
         _rain_pointer(e.clientX-r.left,e.clientY-r.top,button,down,e.pointerType==='touch'?1:0);
     }
     c.addEventListener('pointerdown',e=>{
         if(e.pointerType==='touch') {
-            const r=c.getBoundingClientRect(),a=(c.dataset.rainSearchRect||'').split(',').map(Number),x=e.clientX-r.left,y=e.clientY-r.top;
-            if(a.length===4&&a[2]>0&&x>=a[0]&&x<=a[0]+a[2]&&y>=a[1]&&y<=a[1]+a[3]){
-                e.preventDefault();keyboard.value=c.dataset.rainSearch||'';keyboard.focus({preventScroll:true});return;
-            }
-            keyboard.blur();
             if(activeTouch!==null) return;
             activeTouch=e.pointerId;
         }
+        keyboard.blur();
         e.preventDefault();
         c.focus({preventScroll:true});
         c.setPointerCapture(e.pointerId);
@@ -138,7 +140,7 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限搜索本地账户结动浅深强状态已开启关闭名称未模拟数据我允许预览专注输出量提醒界面机更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进详细信息情样加入不可配置被发现类型横幅藏来源演内扬道立体默认辨率适应暖标准当前画布拒绝频最小化");
+    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户信息关于本机搜索地结动浅深强名称类型演登录状态需运行环境版已开启闭未模拟数据我允许预览专注输出量提醒界面更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进详细情样加入不可配置被发现横幅藏来源内扬道立体默认辨率适应暖标准当前画布拒绝频");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
     config.OversampleH=1;
@@ -399,6 +401,9 @@ static rain::mac::State mac;
 static ImVec2 normalSize(-1,-1),normalPos(-1,-1),resizeStart,resizeSize,resizePos;
 static int resizeEdges=0;
 static float brightnessView=.72f,nightView=0.f;
+static GLuint thumbnailTex=0,thumbnailFbo=0;
+static int thumbW=0,thumbH=0;
+static bool thumbnailReady=false,captureThumbnail=false;
 static bool previous_dark=false;
 EM_JS(void, publish_scroll_status,(float scroll,float maximum,int page),{
     Module.canvas.dataset.rainScroll=String(scroll);
@@ -414,12 +419,16 @@ extern "C" EMSCRIPTEN_KEEPALIVE void rain_search_append(unsigned int cp){
     else if(cp<=0x10ffff){buf[n++]=char(0xf0|(cp>>18));buf[n++]=char(0x80|((cp>>12)&63));buf[n++]=char(0x80|((cp>>6)&63));buf[n++]=char(0x80|(cp&63));}
     size_t len=std::strlen(mac.search);if(len+n<sizeof(mac.search)){std::memcpy(mac.search+len,buf,n);mac.search[len+n]=0;}
 }
-EM_JS(void, publish_window_state,(float x,float y,float w,float h,int state,float sx,float sy,float sw,float sh,const char* search),{
+EM_JS(void, publish_window_state,(float x,float y,float w,float h,int state,float sx,float sy,float sw,float sh,const char* search,int detail,int thumb),{
     const c=Module.canvas;
     c.dataset.rainWindow=[x,y,w,h].join(',');
     c.dataset.rainWindowState=String(state);
     c.dataset.rainSearchRect=[sx,sy,sw,sh].join(',');
-    c.dataset.rainSearch=UTF8ToString(search);
+    c.dataset.rainSearch=UTF8ToString(search);c.dataset.rainDetail=String(detail);c.dataset.rainThumbnail=String(thumb);
+    const k=document.getElementById("rain-search-input");if(k){
+        if(sw>20&&sh>0&&state!==1&&state!==2){const r=c.getBoundingClientRect();k.style.display="block";k.style.left=(r.left+sx+18)+"px";k.style.top=(r.top+sy)+"px";k.style.width=(sw-18)+"px";k.style.height=sh+"px";if(document.activeElement!==k&&k.value!==c.dataset.rainSearch)k.value=c.dataset.rainSearch;}
+        else{k.blur();k.style.display="none";}
+    }
 });
 EM_JS(void, ready_ui, (), {const l=document.getElementById('rain-loading');if(l)l.hidden=true;});
 EM_JS(int, browser_dark, (), {return window.matchMedia('(prefers-color-scheme: dark)').matches?1:0;});
@@ -447,6 +456,41 @@ static bool init_components(){
     lgx::GlassColors c;c.primary=lgx::Rgba(.98f,.98f,.99f,1);c.secondary=lgx::Rgba(.90f,.92f,.96f,1);lgx::setGlassColors(c,false);
     return true;
 }
+// Copy the last visible settings window directly from the RGBA8 scene to
+// a small GPU texture. No readback, browser screenshot, or extra render pass.
+static void capture_window_thumbnail(float x,float y,float w,float h){
+    if(!scene_ok||w<1||h<1)return;
+    thumbW=std::max(1,int(240.f*std::min(1.f,w/h)));
+    thumbH=std::max(1,int(240.f*std::min(1.f,h/w)));
+    if(!thumbnailTex)glGenTextures(1,&thumbnailTex);
+    if(!thumbnailFbo)glGenFramebuffers(1,&thumbnailFbo);
+    GLint active=0,texture=0,read=0,draw=0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE,&active);glActiveTexture(GL_TEXTURE0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw);
+    GLboolean scissor=glIsEnabled(GL_SCISSOR_TEST);glDisable(GL_SCISSOR_TEST);
+    glBindTexture(GL_TEXTURE_2D,thumbnailTex);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,thumbW,thumbH,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,thumbnailFbo);glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,thumbnailTex,0);
+    bool complete=glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    if(complete){
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,scene_fbo);
+        float sx=float(pixel_w)/logical_w,sy=float(pixel_h)/logical_h;
+        int x0=std::clamp(int(x*sx),0,pixel_w),x1=std::clamp(int((x+w)*sx),0,pixel_w);
+        int y0=std::clamp(pixel_h-int((y+h)*sy),0,pixel_h),y1=std::clamp(pixel_h-int(y*sy),0,pixel_h);
+        if(x1>x0&&y1>y0)glBlitFramebuffer(x0,y0,x1,y1,0,0,thumbW,thumbH,GL_COLOR_BUFFER_BIT,GL_LINEAR);else complete=false;
+    }
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,draw);glBindFramebuffer(GL_READ_FRAMEBUFFER,read);
+    glBindTexture(GL_TEXTURE_2D,texture);glActiveTexture(active);
+    if(scissor)glEnable(GL_SCISSOR_TEST);
+    thumbnailReady=complete&&check_gl("Dock thumbnail");
+}
+EM_JS(void, display_preview,(float brightness,float warmth),{
+    const c=Module.canvas;
+    const v='brightness('+brightness.toFixed(3)+') sepia('+warmth.toFixed(3)+')';
+    if(c.style.filter!==v)c.style.filter=v;
+});
 static void frame(){
     sync_canvas();ImGuiIO& io=ImGui::GetIO();
     double now=emscripten_get_now();io.DeltaTime=last_frame>0?std::clamp(float((now-last_frame)/1000),.001f,.1f):1.f/60.f;last_frame=now;
@@ -469,7 +513,10 @@ static void frame(){
             if(ry<4)resizeEdges|=4;else if(ry>height-5)resizeEdges|=8;
         }
         if(resizeEdges){resizeStart=mouse;resizeSize=ImVec2(width,height);resizePos=panel_pos;dragging=false;}
-        else if(rx>65&&rx<width&&ry>0&&ry<38){dragging=true;drag_offset=ImVec2(rx,ry);}
+        else if(rx>65&&rx<width&&ry>0&&ry<38){
+            float side=std::min(width>=620?190.f:width>=460?148.f:width>=340?120.f:106.f,width*.37f);
+            if(!mac.detail||rx<side+4||rx>side+35){dragging=true;drag_offset=ImVec2(rx,ry);}
+        }
     }
     if(!pointer.down){dragging=false;resizeEdges=0;}
     if(!mac.zoom&&resizeEdges){
@@ -522,14 +569,14 @@ static void frame(){
         dl->PushClipRectFullScreen();lgx::drawPanel(panel,area);dl->PopClipRect();
         int action=rain::mac::draw(mac,area.left,area.top,width,height);
         if(action==1||action==2){
-            closed=true;mac.minimized=action==2;dragging=false;resizeEdges=0;mac.searchX=mac.searchY=mac.searchW=mac.searchH=0;
+            captureThumbnail=action==2;closed=true;mac.minimized=action==2;dragging=false;resizeEdges=0;mac.searchX=mac.searchY=mac.searchW=mac.searchH=0;
             if(action==1){rain::mac::choosePage(mac,4);mac.changedPage=true;mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
         }
         if(action==3){if(!mac.zoom){normalPos=panel_pos;mac.zoom=true;}else{mac.zoom=false;panel_pos=normalPos;}dragging=false;resizeEdges=0;}
         ImGui::End();
     }else{
         mac.searchW=mac.searchH=0;
-        const float dockW=mac.minimized?152.f:110.f,dockH=58.f;
+        const float dockW=mac.minimized?78.f:55.f,dockH=58.f;
         ImGui::SetNextWindowPos(ImVec2(logical_w*.5f,logical_h-15),ImGuiCond_Always,ImVec2(.5f,1));
         ImGui::SetNextWindowSize(ImVec2(dockW,dockH),ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0);
@@ -537,24 +584,30 @@ static void frame(){
         ImVec2 o=ImGui::GetWindowPos();auto* d=ImGui::GetWindowDrawList();using namespace rain::mac;
         d->PushClipRectFullScreen();d->AddRectFilled(pt(o.x,o.y+2),pt(o.x+dockW,o.y+dockH+2),color(0,0,0,38),14);
         d->AddRectFilled(o,pt(o.x+dockW,o.y+dockH),color(245,245,250,210),14);d->AddRect(o,pt(o.x+dockW,o.y+dockH),color(255,255,255,145),14);
-        if(mac.minimized){d->AddRectFilled(pt(o.x+9,o.y+9),pt(o.x+62,o.y+44),color(250,250,252),5);d->AddRectFilled(pt(o.x+9,o.y+9),pt(o.x+26,o.y+44),color(187,197,208),5,ImDrawFlags_RoundCornersLeft);icon(d,4,o.x+12,o.y+16,12);text(d,o.x+69,o.y+14,"系统设置",color(45,46,50),12);text(d,o.x+69,o.y+30,"已最小化",color(100,101,108),10);}
-        else{icon(d,4,o.x+8,o.y+8,36);text(d,o.x+47,o.y+18,"系统设置",color(45,46,50),12);}
+        if(mac.minimized&&thumbnailReady){
+            float scale=std::min(64.f/thumbW,43.f/thumbH);
+            float w=thumbW*scale,h=thumbH*scale;
+            float x=o.x+(dockW-w)*.5f,y=o.y+(50-h)*.5f;
+            d->AddImageRounded((ImTextureID)(intptr_t)thumbnailTex,pt(x,y),pt(x+w,y+h),pt(0,1),pt(1,0),IM_COL32_WHITE,3);
+            d->AddRect(pt(x,y),pt(x+w,y+h),color(0,0,0,38),3);
+            icon(d,4,o.x+dockW-22,o.y+29,18);
+        }else icon(d,4,o.x+(dockW-40)*.5f,o.y+7,40);
         d->AddCircleFilled(pt(o.x+dockW*.5f,o.y+dockH-4),1.5f,color(65,65,69));d->PopClipRect();
         if(hit("##dock-launch",o.x,o.y,dockW,dockH)){closed=false;mac.minimized=false;}
         ImGui::End();
     }
     brightnessView=rain::mac::approach(brightnessView,mac.brightness,io.DeltaTime,12);
     nightView=rain::mac::approach(nightView,mac.night?1.f:0.f,io.DeltaTime,10);
-    auto* overlay=ImGui::GetForegroundDrawList();
-    if(brightnessView<.72f)overlay->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(0,0,0,int((.72f-brightnessView)*155)));
-    else overlay->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(255,255,255,int((brightnessView-.72f)*40)));
-    if(nightView>.001f)overlay->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(255,158,69,int(nightView*42)));
-    publish_window_state(panel_pos.x,panel_pos.y,width,height,closed?(mac.minimized?2:1):(mac.zoom?3:0),mac.searchX,mac.searchY,mac.searchW,mac.searchH,mac.search);
+    // A canvas-wide post-composition filter reliably affects every pixel,
+    // including wallpaper, glass, controls, and text, without changing device settings.
+    display_preview(.25f+brightnessView*.95f,nightView*.52f);
+    publish_window_state(panel_pos.x,panel_pos.y,width,height,closed?(mac.minimized?2:1):(mac.zoom?3:0),mac.searchX,mac.searchY,mac.searchW,mac.searchH,mac.search,mac.detail,thumbnailReady?1:0);
     publish_scroll_status(mac.bodyScroll,mac.bodyMax,mac.page);
     ImGui::Render();
     if(!ensure_scene()){publish_render_status(0,render_errors,capture_count,paint_count);return;}
     draw_wallpaper();check_gl("wallpaper");
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());check_gl("imgui");
+    if(captureThumbnail){capture_window_thumbnail(panel_pos.x,panel_pos.y,width,height);captureThumbnail=false;}
     present_scene();
     static int frame_count=0;
     if(++frame_count%15==0){publish_render_status(image_ready&&scene_ok,render_errors,capture_count,paint_count);if(image_ready&&scene_ok)ready_ui();}
