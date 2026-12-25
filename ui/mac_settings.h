@@ -25,7 +25,7 @@ inline bool hit(const char* id,float x,float y,float w,float h){
     ImGui::SetCursorScreenPos(pt(x,y));return ImGui::InvisibleButton(id,pt(std::max(1.f,w),std::max(1.f,h)));
 }
 struct State {
-    int page=5, appearance=0, accent=0, sizeChoice=1;
+    int page=4, appearance=0, accent=0, sizeChoice=1;
     bool systemDark=false, zoom=false, minimized=false;
     float shade=0, selectY=-1, fade=1;
     bool changedPage=false;
@@ -34,7 +34,9 @@ struct State {
     bool location=false, analytics=false, microphone=false;
     float brightness=.72f, volume=.54f, alert=.35f;
     float switchMotion[18]={}; bool switchInit[18]={};
-    float sideScroll=0, bodyScroll=0;
+    float sideScroll=0, bodyScroll=0, bodyMax=0;
+    bool touchArmed=false, touchDragging=false;
+    float touchOrigin=0, touchLast=0, touchVelocity=0;
     bool isDark() const{return appearance==1||(appearance==2&&systemDark);}
 };
 struct Palette {
@@ -50,25 +52,48 @@ inline Palette palette(const State& s){
 }
 inline constexpr const char* names[]={"无线局域网","蓝牙","通知","声音","通用","外观","显示器","隐私与安全性"};
 inline constexpr const char* descriptions[]={"管理无线网络连接","管理附近设备","选择通知显示方式","调整系统声音","管理系统通用选项","自定义系统的外观与颜色","调整亮度与显示效果","管理隐私和安全权限"};
+// Original vector drawings, aligned to one common square and optical stroke weight.
 inline void icon(ImDrawList* d,int k,float x,float y,float s){
-    static const ImU32 bg[]={IM_COL32(78,143,205,255),IM_COL32(75,125,187,255),IM_COL32(218,83,77,255),IM_COL32(221,103,88,255),IM_COL32(130,135,143,255),IM_COL32(80,84,93,255),IM_COL32(86,145,189,255),IM_COL32(87,119,157,255)};
-    d->AddRectFilled(pt(x,y),pt(x+s,y+s),bg[k],s*.25f);
-    d->AddRectFilled(pt(x+1,y+1),pt(x+s-1,y+s*.48f),color(255,255,255,18),s*.21f,ImDrawFlags_RoundCornersTop);
-    d->AddRect(pt(x+.5f,y+.5f),pt(x+s-.5f,y+s-.5f),color(0,0,0,20),s*.25f,0,.7f);
-    auto p=[&](float a,float b){return pt(x+a*s,y+b*s);};const ImU32 w=color(255,255,255);float t=std::max(1.f,s*.075f);
+    static const ImU32 bg[]={IM_COL32(50,133,222,255),IM_COL32(66,125,211,255),IM_COL32(221,66,63,255),IM_COL32(228,91,77,255),IM_COL32(135,140,147,255),IM_COL32(78,80,88,255),IM_COL32(60,137,210,255),IM_COL32(66,125,191,255)};
+    const ImU32 w=color(255,255,255,245);
+    d->AddRectFilled(pt(x,y),pt(x+s,y+s),bg[k],s*.24f);
+    d->AddRectFilled(pt(x+.6f,y+.6f),pt(x+s-.6f,y+s*.48f),color(255,255,255,20),s*.20f,ImDrawFlags_RoundCornersTop);
+    auto p=[&](float a,float b){return pt(x+a*s,y+b*s);};
+    float t=s*.069f;
     auto line=[&](float a,float b,float c,float e){d->AddLine(p(a,b),p(c,e),w,t);};
+    auto arc=[&](float cx,float cy,float r,float a,float b){d->PathArcTo(p(cx,cy),s*r,a,b,16);d->PathStroke(w,0,t);};
     if(k==0){
-        for(int i=0;i<3;++i){float r=s*(.17f+.12f*i);d->PathArcTo(p(.5f,.75f),r,-2.35f,-.79f,12);d->PathStroke(w,0,t);}
-        d->AddCircleFilled(p(.5f,.76f),s*.055f,w);
-    }else if(k==1){line(.48,.17,.48,.83);line(.48,.17,.72,.37);line(.72,.37,.28,.69);line(.28,.31,.72,.65);line(.72,.65,.48,.83);}
-    else if(k==2){d->AddRectFilled(p(.30,.33),p(.70,.68),w,s*.17f);d->AddCircleFilled(p(.5,.33),s*.15f,w);line(.24,.69,.76,.69);d->AddCircleFilled(p(.5,.78),s*.055f,w);}
-    else if(k==3){d->AddRectFilled(p(.18,.41),p(.35,.61),w,1);d->AddTriangleFilled(p(.34,.41),p(.57,.25),p(.57,.75),w);d->AddTriangleFilled(p(.34,.61),p(.57,.75),p(.57,.25),w);for(int i=0;i<2;++i){d->PathArcTo(p(.54,.5),s*(.17f+i*.11f),-.85f,.85f,10);d->PathStroke(w,0,t);}}
-    else if(k==4){d->AddCircle(p(.5,.5),s*.23f,w,20,t*1.6f);d->AddCircleFilled(p(.5,.5),s*.09f,w);for(int i=0;i<8;++i){float a=i*6.2831853f/8.f;line(.5f+.22f*std::cos(a),.5f+.22f*std::sin(a),.5f+.32f*std::cos(a),.5f+.32f*std::sin(a));}}
-    else if(k==5){d->AddCircleFilled(p(.5,.5),s*.30f,w);d->PathArcTo(p(.5,.5),s*.30f,-1.5708f,1.5708f,20);d->PathFillConvex(bg[k]);d->AddCircle(p(.5,.5),s*.30f,w,28,t);}
-    else if(k==6){d->AddRect(p(.17,.25),p(.83,.66),w,s*.05f,0,t);line(.50,.66,.50,.76);line(.34,.76,.66,.76);}
-    else {d->AddRectFilled(p(.30,.47),p(.70,.79),w,s*.07f);d->PathArcTo(p(.50,.47),s*.14f,3.14159f,6.28318f,16);d->PathStroke(w,0,t);d->AddCircleFilled(p(.5,.61),s*.04f,bg[k]);}
+        arc(.5f,.73f,.40f,-2.30f,-.84f);arc(.5f,.73f,.27f,-2.30f,-.84f);arc(.5f,.73f,.14f,-2.30f,-.84f);
+        d->AddCircleFilled(p(.5f,.73f),s*.045f,w,12);
+    }else if(k==1){
+        line(.48,.16,.48,.84);line(.48,.16,.69,.35);line(.69,.35,.28,.70);
+        line(.28,.30,.69,.65);line(.69,.65,.48,.84);
+    }else if(k==2){
+        // Bell with a flared lip and a separate clapper.
+        d->PathLineTo(p(.22,.69));d->PathBezierCubicCurveTo(p(.34,.57),p(.29,.43),p(.34,.34));
+        d->PathBezierCubicCurveTo(p(.40,.20),p(.60,.20),p(.66,.34));
+        d->PathBezierCubicCurveTo(p(.71,.43),p(.66,.57),p(.78,.69));
+        d->PathFillConvex(w);d->AddCircleFilled(p(.5,.77),s*.058f,w,12);
+    }else if(k==3){
+        const ImVec2 poly[]={p(.18,.39),p(.33,.39),p(.56,.21),p(.56,.79),p(.33,.61),p(.18,.61)};
+        d->AddConvexPolyFilled(poly,6,w);arc(.56,.5,.16,-.83,.83);arc(.56,.5,.27,-.83,.83);
+    }else if(k==4){
+        // Toothed ring with a real open centre, rather than a sun-shaped icon.
+        ImVec2 gear[48];for(int j=0;j<48;++j){float a=6.2831853f*j/48.f;float r=(j%6==1||j%6==2||j%6==3)?.32f:.25f;gear[j]=p(.5f+r*std::cos(a),.5f+r*std::sin(a));}
+        d->AddConcavePolyFilled(gear,48,w);d->AddCircleFilled(p(.5,.5),s*.135f,bg[k],24);
+    }else if(k==5){
+        d->AddCircle(p(.5,.5),s*.30f,w,32,t);
+        d->PathArcTo(p(.5,.5),s*.265f,-1.5707963f,1.5707963f,20);d->PathFillConvex(w);
+    }else if(k==6){
+        d->AddRect(p(.16,.24),p(.84,.66),w,s*.045f,0,t);
+        line(.5,.66,.5,.77);line(.34,.77,.66,.77);
+    }else{
+        arc(.5,.43,.15,3.1415927f,6.2831853f);
+        d->AddRectFilled(p(.29,.42),p(.71,.78),w,s*.07f);
+        d->AddCircleFilled(p(.5,.56),s*.038f,bg[k],12);d->AddRectFilled(p(.478,.56),p(.522,.66),bg[k],1);
+    }
 }
-inline void choosePage(State& s,int i){if(s.page!=i){s.page=i;s.fade=0;s.bodyScroll=0;s.changedPage=true;}}
+inline void choosePage(State& s,int i){if(s.page!=i){s.page=i;s.fade=0;s.bodyScroll=0;s.touchArmed=false;s.touchDragging=false;s.touchVelocity=0;s.changedPage=true;}}
 inline void finishChild(float x,float y,float extent,float& scroll){
     ImGui::SetCursorScreenPos(pt(x+1,y+extent));ImGui::Dummy(pt(1,1));
     ImGuiIO& io=ImGui::GetIO();
@@ -101,7 +126,7 @@ inline void sidebar(State& s,const Palette& p,float x,float y,float w,float h){
         int i=order[j];float yy=first+offsets[i];ImGui::PushID(i);
         if(hit("##nav",ox,yy,ww,step-2))choosePage(s,i);
         if(ImGui::IsItemHovered()&&s.page!=i)d->AddRectFilled(pt(ox,yy),pt(ox+ww,yy+step-2),p.hover,6);
-        icon(d,i,ox+4,yy+(step-2-16)*.5f,16);
+        icon(d,i,ox+4,yy+(step-2-18)*.5f,18);
         d->PushClipRect(pt(ox+25,yy),pt(ox+ww-1,yy+step-2),true);
         text(d,ox+25,yy+(step-2-12)*.5f,names[i],p.text,w<150?11.f:12.f);
         d->PopClipRect();ImGui::PopID();
@@ -185,12 +210,18 @@ inline void accents(State& s,const Palette& p,ImDrawList* d,float x,float y,floa
     }
 }
 inline void content(State& s,const Palette& p,float x,float y,float w,float h){
-    ImGui::SetCursorScreenPos(pt(x,y));ImGui::BeginChild("##mac-content",pt(w,h),ImGuiChildFlags_None,ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoScrollbar);
-    if(s.changedPage){ImGui::SetScrollY(0);s.changedPage=false;}
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize,7.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding,5.f);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg,0);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab,alpha(p.muted,.32f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered,alpha(p.muted,.50f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive,alpha(p.muted,.65f));
+    if(s.changedPage){ImGui::SetNextWindowScroll(pt(0,0));s.changedPage=false;}
+    ImGui::SetCursorScreenPos(pt(x,y));ImGui::BeginChild("##mac-content",pt(w,h),ImGuiChildFlags_None,ImGuiWindowFlags_NoBackground);
     ImDrawList* d=ImGui::GetWindowDrawList();ImVec2 o=ImGui::GetCursorScreenPos();
     float dt=ImGui::GetIO().DeltaTime;s.fade=approach(s.fade,1.f,dt,18);
     float pad=w>=400?24.f:12.f;
-    float xx=o.x+pad+(1-s.fade)*3, yy=o.y+3, ww=w-2*pad-(1-s.fade)*3;
+    float xx=o.x+pad+(1-s.fade)*3, yy=o.y+3, ww=w-2*pad-(1-s.fade)*3-(s.page==4?8.f:0.f);
     ImGui::PushID(s.page);
     switch(s.page){
     case 0:
@@ -206,7 +237,19 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
     case 3:
         card(d,p,xx,yy,ww,154);slider(p,d,"输出音量",s.volume,xx,yy,ww);divider(d,p,xx,yy+60,ww);slider(p,d,"提醒音量",s.alert,xx,yy+60,ww);divider(d,p,xx,yy+120,ww);toggle(s,p,d,5,"界面音效",s.sound,xx,yy+120,ww);yy+=154;break;
     case 4:
-        card(d,p,xx,yy,ww,102);info(d,p,xx,yy,ww,"关于本机","Rain UI");divider(d,p,xx,yy+34,ww);toggle(s,p,d,6,"自动更新",s.updates,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,7,"接力",s.handoff,xx,yy+68,ww);yy+=102;break;
+        card(d,p,xx,yy,ww,102);info(d,p,xx,yy,ww,"关于本机","Rain UI");divider(d,p,xx,yy+34,ww);toggle(s,p,d,6,"自动更新",s.updates,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,7,"接力",s.handoff,xx,yy+68,ww);yy+=116;
+        text(d,xx+3,yy,"滚动测试",p.muted,12);yy+=22;
+        for(int i=0;i<60;++i){
+            // Read-only test rows, not additional system features.
+            if(yy+34>=y && yy<=y+h){
+                char labelText[48],value[16];std::snprintf(labelText,sizeof(labelText),"列表项目 %02d",i+1);
+                std::snprintf(value,sizeof(value),"%02d / 60",i+1);
+                info(d,p,xx,yy,ww,labelText,value);
+                if(i<59)divider(d,p,xx,yy+34,ww);
+            }
+            yy+=34;
+        }
+        text(d,xx+3,yy+10,"已到列表底部",p.muted,11);yy+=28;break;
     case 5:{
         float ah=ww>=345?83:106;card(d,p,xx,yy,ww,ah);appearanceTiles(s,p,d,xx,yy,ww);yy+=ah+11;
         text(d,xx+10,yy,"主题",p.text,13);yy+=17;
@@ -220,7 +263,36 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
         card(d,p,xx,yy,ww,102);toggle(s,p,d,12,"定位服务",s.location,xx,yy,ww);divider(d,p,xx,yy+34,ww);toggle(s,p,d,13,"麦克风",s.microphone,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,14,"分析与改进",s.analytics,xx,yy+68,ww);yy+=102;break;
     }
     ImGui::PopID();
-    finishChild(o.x,o.y,yy-o.y+18,s.bodyScroll);
+    // Explicit content extent: only visible rows are painted, but all rows scroll.
+    ImGui::SetCursorScreenPos(pt(o.x+1,yy+18));ImGui::Dummy(pt(1,1));
+    ImGuiIO& io=ImGui::GetIO();
+    const bool touch=io.MouseSource==ImGuiMouseSource_TouchScreen;
+    float scroll=ImGui::GetScrollY(),limit=ImGui::GetScrollMaxY();
+    if(touch&&ImGui::IsMouseClicked(0)){
+        s.touchArmed=ImGui::IsWindowHovered()&&!ImGui::IsAnyItemActive();
+        s.touchDragging=false;s.touchOrigin=s.touchLast=io.MousePos.y;s.touchVelocity=0;
+    }
+    if(s.touchArmed&&io.MouseDown[0]){
+        float delta=io.MousePos.y-s.touchLast;
+        if(!s.touchDragging&&std::abs(io.MousePos.y-s.touchOrigin)>4){s.touchDragging=true;delta=io.MousePos.y-s.touchOrigin;}
+        if(s.touchDragging&&std::abs(delta)>.001f){
+            float next=std::clamp(scroll-delta,0.f,limit);
+            ImGui::SetScrollY(next);
+            s.touchVelocity=std::clamp((next-scroll)/std::max(dt,.008f),-3200.f,3200.f);
+        }else if(s.touchDragging)s.touchVelocity=approach(s.touchVelocity,0.f,dt,16.f);
+        s.touchLast=io.MousePos.y;
+    }else if(!io.MouseDown[0]){
+        s.touchArmed=false;s.touchDragging=false;
+        if(std::abs(io.MouseWheel)>.001f)s.touchVelocity=0;
+        if(std::abs(s.touchVelocity)>10.f){
+            float next=std::clamp(scroll+s.touchVelocity*dt,0.f,limit);
+            ImGui::SetScrollY(next);
+            s.touchVelocity=(next<=0||next>=limit)?0.f:s.touchVelocity*std::exp(-8.f*dt);
+        }else s.touchVelocity=0;
+    }
+    s.bodyScroll=scroll;s.bodyMax=limit;
+    ImGui::EndChild();
+    ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);
 }
 // Returns 1=close, 2=minimize, 3=zoom. The host owns window placement and GL.
 inline int draw(State& s,float x,float y,float w,float h){

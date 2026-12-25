@@ -128,7 +128,7 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户动浅深强状态已开启关闭名称未模拟数据我允许预览专注输出量提醒界面于本机更新力主题窗口壁纸液玻璃节夜位服务麦克风分析改进恢复系统设置");
+    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户动浅深强状态已开启关闭名称未模拟数据我允许预览专注输出量提醒界面于本机更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进恢复系统设置");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
     config.OversampleH=1;
@@ -386,6 +386,11 @@ static lgx::TextSize measure_text(const char* text,float size){
 
 static rain::mac::State mac;
 static bool previous_dark=false;
+EM_JS(void, publish_scroll_status,(float scroll,float maximum,int page),{
+    Module.canvas.dataset.rainScroll=String(scroll);
+    Module.canvas.dataset.rainScrollMax=String(maximum);
+    Module.canvas.dataset.rainPage=String(page);
+});
 EM_JS(int, browser_dark, (), {return window.matchMedia('(prefers-color-scheme: dark)').matches?1:0;});
 static bool init_components(){
     lgx::attachCanvasBackend(&canvas_backend);lgx::setScale(1.f);lgx::setBackdropEnabled(true);lgx::setTextMeasurer(measure_text);
@@ -444,6 +449,7 @@ static void frame(){
         if(ImGui::Button("恢复系统设置",ImVec2(134,32))){closed=false;mac.minimized=false;}
         ImGui::End();ImGui::PopStyleVar();
     }
+    publish_scroll_status(mac.bodyScroll,mac.bodyMax,mac.page);
     ImGui::Render();
     if(!ensure_scene()){publish_render_status(0,render_errors,capture_count,paint_count);return;}
     draw_wallpaper();check_gl("wallpaper");

@@ -44,6 +44,18 @@ const { chromium } = require('/tmp/rain-smoke/node_modules/playwright-core');
         console.log('Render diagnostics:',status);
         if(errors.length||Number(status.rainErrors)!==0||Number(status.rainCaptures)<1||Number(status.rainPaints)<1)
             throw Error(JSON.stringify({errors,status}));
+        await page.waitForFunction(()=>Number(document.querySelector('canvas').dataset.rainScrollMax)>1000,{},{timeout:90000});
+        await page.mouse.move(270,360);
+        await page.mouse.wheel(0,650);
+        await page.waitForFunction(()=>Number(document.querySelector('canvas').dataset.rainScroll)>60,{},{timeout:90000});
+        const beforeTouch=await page.locator('canvas').evaluate(c=>Number(c.dataset.rainScroll));
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:270,y:450}]});
+        await page.waitForTimeout(250);
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:270,y:305}]});
+        await page.waitForTimeout(250);
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        await page.waitForFunction(previous=>Number(document.querySelector('canvas').dataset.rainScroll)>previous+20,beforeTouch,{timeout:90000});
+        await page.screenshot({path:'smoke-preview.png'});
         await page.mouse.move(230,220);
         await page.mouse.down();await page.mouse.move(260,260,{steps:8});await page.mouse.up();
         await page.waitForFunction(previous=>Number(document.querySelector('canvas').dataset.rainPaints)>previous,Number(status.rainPaints),{timeout:90000});
