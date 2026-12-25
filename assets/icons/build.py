@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parent
 out = Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 names = ["wifi", "bluetooth", "notification", "sound", "general", "appearance", "display", "privacy"]
-tiles = {"wifi": (39, 126, 239), "general": (133, 137, 144), "appearance": (60, 62, 68)}
+tiles = {"wifi": (39, 126, 239), "general": (133, 137, 144), "appearance": (60, 62, 68), "display": (42, 134, 224), "privacy": (45, 126, 217)}
 size = 96
 atlas = Image.new("RGBA", (size * len(names), size))
 for i, name in enumerate(names):

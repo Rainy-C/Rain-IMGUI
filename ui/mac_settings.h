@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace rain::mac {
 inline ImVec2 pt(float x,float y){return ImVec2(x,y);}
@@ -29,6 +30,7 @@ struct State {
     bool systemDark=false, zoom=false, minimized=false;
     float shade=0, selectY=-1, fade=1;
     bool changedPage=false;
+    char search[96]={}; float searchX=0,searchY=0,searchW=0,searchH=0;
     bool wifi=true, bluetooth=true, notify=true, preview=true, focus=false, sound=true, startup=false;
     bool updates=true, handoff=true, tint=true, transparency=true, night=false, autoBrightness=true;
     bool location=false, analytics=false, microphone=false;
@@ -46,14 +48,22 @@ inline Palette palette(const State& s){
     float t=s.shade;
     const ImU32 accents[]={color(69,129,198),color(145,101,189),color(214,92,83),color(218,145,69),color(75,166,111),color(112,119,130)};
     return {mix(color(37,37,40),color(235,235,238),t),mix(color(127,127,132),color(163,163,169),t),
-        mix(color(0,0,0,22),color(255,255,255,20),t),mix(color(244,244,245),color(46,46,48),t),
-        mix(color(247,247,248,255),color(32,32,34,255),t),mix(color(234,235,237,226),color(43,44,47,229),t),
+        mix(color(0,0,0,16),color(255,255,255,22),t),mix(color(234,235,237,244),color(63,64,67,247),t),
+        mix(color(249,249,250,s.transparency?235:255),color(44,45,48,s.transparency?239:255),t),mix(color(240,241,244,s.transparency?(s.tint?191:227):255),color(48,49,53,s.transparency?(s.tint?188:226):255),t),
         mix(color(0,0,0,9),color(255,255,255,16),t),mix(color(120,120,128,52),color(120,120,128,100),t),accents[s.accent]};
 }
 inline constexpr const char* names[]={"无线局域网","蓝牙","通知","声音","通用","外观","显示器","隐私与安全性"};
 inline constexpr const char* descriptions[]={"管理无线网络连接","管理附近设备","选择通知显示方式","调整系统声音","管理系统通用选项","自定义系统的外观与颜色","调整亮度与显示效果","管理隐私和安全权限"};
 // Host supplies the same RGBA atlas on WebGL and Android.
-inline ImTextureID settingsIcons=0;
+inline ImTextureID settingsIcons=0,avatarTexture=0;
+inline float avatarAspect=1.f;
+inline void setAvatarTexture(ImTextureID tex,float aspect){avatarTexture=tex;avatarAspect=std::max(.1f,aspect);}
+inline bool matches(const State& s,int i){
+    if(!s.search[0])return true;
+    if(std::strstr(names[i],s.search)||std::strstr(descriptions[i],s.search))return true;
+    const char* en[]={"wifi wi-fi wireless","bluetooth","notification","sound audio","general","appearance theme glass","display brightness","privacy security"};
+    char q[96]={};for(int j=0;s.search[j]&&j<95;++j){char c=s.search[j];q[j]=c>='A'&&c<='Z'?c+32:c;}return std::strstr(en[i],q)!=nullptr;
+}
 inline void setIconAtlas(ImTextureID texture){settingsIcons=texture;}
 inline void icon(ImDrawList* d,int k,float x,float y,float s){
     if(!settingsIcons||k<0||k>=8)return;
@@ -77,51 +87,68 @@ inline void sidebar(State& s,const Palette& p,float x,float y,float w,float h){
     ImGui::SetCursorScreenPos(pt(x,y));ImGui::BeginChild("##mac-sidebar",pt(w,h),ImGuiChildFlags_None,ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoScrollbar);
     ImDrawList* d=ImGui::GetWindowDrawList();ImVec2 o=ImGui::GetCursorScreenPos();
     float ox=o.x+5,oy=o.y,ww=w-10;
-    float avatar=26.f,cy=oy+avatar*.5f+2;
-    d->AddCircleFilled(pt(ox+avatar*.5f+3,cy),avatar*.5f,color(169,181,198));
-    d->AddCircleFilled(pt(ox+avatar*.5f+3,cy-avatar*.17f),avatar*.16f,color(245,248,252));
-    d->AddEllipseFilled(pt(ox+avatar*.5f+3,cy+avatar*.17f),pt(avatar*.28f,avatar*.17f),color(245,248,252));
-    text(d,ox+avatar+9,oy+1,"Rain",p.text,12);
-    text(d,ox+avatar+9,oy+15,"账户",p.muted,10.5f);
-    float first=oy+avatar+13,step=27;
-    const int order[]={0,1,4,5,6,2,3,7};
-    float offsets[8]={};float off=0;
-    for(int j=0;j<8;j++){if(j==2||j==5)off+=5;offsets[order[j]]=off;off+=step;}
-    float target=offsets[s.page];
-    if(s.selectY<0)s.selectY=target;
-    s.selectY=approach(s.selectY,target,ImGui::GetIO().DeltaTime,26);
-    d->AddRectFilled(pt(ox,first+s.selectY),pt(ox+ww,first+s.selectY+step-2),mix(color(82,119,167,43),color(138,157,185,68),s.shade),5);
+    s.searchX=ox;s.searchY=oy+2;s.searchW=ww;s.searchH=25;
+    if(ImGui::GetIO().MouseSource==ImGuiMouseSource_TouchScreen){
+        d->AddRectFilled(pt(ox,oy+2),pt(ox+ww,oy+27),p.track,6);
+        d->PushClipRect(pt(ox+19,oy+2),pt(ox+ww-3,oy+27),true);
+        text(d,ox+20,oy+8,s.search[0]?s.search:"搜索",s.search[0]?p.text:p.muted,11);d->PopClipRect();
+    }else{
+        ImGui::SetCursorScreenPos(pt(ox,oy+2));ImGui::SetNextItemWidth(ww);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,p.track);ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,p.track);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive,p.track);ImGui::PushStyleColor(ImGuiCol_Text,p.text);ImGui::PushStyleColor(ImGuiCol_TextDisabled,p.muted);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,6.f);ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,pt(20,5));
+        if(ImGui::InputTextWithHint("##search","搜索",s.search,sizeof(s.search)))s.selectY=-1;
+        ImGui::PopStyleVar(2);ImGui::PopStyleColor(5);
+    }
+    d->AddCircle(pt(ox+8,oy+13),3.5f,p.muted,16,1.15f);d->AddLine(pt(ox+10.5f,oy+15.5f),pt(ox+14,oy+19),p.muted,1.15f);
+    float first=oy+35;
+    if(!s.search[0]){
+        float avatar=30.f,cy=first+avatar*.5f+1,cx=ox+avatar*.5f+2;
+        if(avatarTexture){
+            float u=std::min(1.f,1.f/avatarAspect)*.5f,v=std::min(1.f,avatarAspect)*.5f;
+            d->AddImageRounded(avatarTexture,pt(cx-avatar*.5f,cy-avatar*.5f),pt(cx+avatar*.5f,cy+avatar*.5f),pt(.5f-u,.5f-v),pt(.5f+u,.5f+v),IM_COL32_WHITE,avatar*.5f);
+        }else d->AddCircleFilled(pt(cx,cy),avatar*.5f,color(104,141,186));
+        text(d,ox+avatar+7,first+1,"Rain",p.text,12);text(d,ox+avatar+7,first+16,"本地账户",p.muted,10);
+        first+=avatar+10;
+    }
+    float step=28;const int order[]={0,1,4,5,6,2,3,7};float offsets[8]={};bool visible[8]={};float off=0;
+    for(int j=0;j<8;j++){int i=order[j];if(!matches(s,i))continue;if(!s.search[0]&&(j==2||j==5))off+=5;offsets[i]=off;visible[i]=true;off+=step;}
+    if(visible[s.page]){
+        float target=offsets[s.page];if(s.selectY<0)s.selectY=target;s.selectY=approach(s.selectY,target,ImGui::GetIO().DeltaTime,26);
+        d->AddRectFilled(pt(ox,first+s.selectY),pt(ox+ww,first+s.selectY+step-2),mix(color(82,119,167,48),color(138,157,185,73),s.shade),5);
+    }
     for(int j=0;j<8;j++){
-        int i=order[j];float yy=first+offsets[i];ImGui::PushID(i);
+        int i=order[j];if(!visible[i])continue;float yy=first+offsets[i];ImGui::PushID(i);
         if(hit("##nav",ox,yy,ww,step-2))choosePage(s,i);
         if(ImGui::IsItemHovered()&&s.page!=i)d->AddRectFilled(pt(ox,yy),pt(ox+ww,yy+step-2),p.hover,6);
-        icon(d,i,ox+4,yy+(step-2-18)*.5f,18);
-        d->PushClipRect(pt(ox+25,yy),pt(ox+ww-1,yy+step-2),true);
-        text(d,ox+25,yy+(step-2-12)*.5f,names[i],p.text,w<150?11.f:12.f);
+        icon(d,i,ox+3,yy+(step-2-22)*.5f,22);
+        d->PushClipRect(pt(ox+28,yy),pt(ox+ww-1,yy+step-2),true);
+        text(d,ox+28,yy+(step-2-12)*.5f,names[i],p.text,w<150?11.f:12.f);
         d->PopClipRect();ImGui::PopID();
     }
-    finishChild(o.x,o.y,first-oy+off+12,s.sideScroll);
+    if(off==0)text(d,ox+3,first+6,"无搜索结果",p.muted,11);
+    finishChild(o.x,o.y,first-oy+off+8,s.sideScroll);
 }
 inline void card(ImDrawList* d,const Palette& p,float x,float y,float w,float h){
-    // Flat macOS list: grouping comes from separators, not rounded cards.
-    (void)d;(void)p;(void)x;(void)y;(void)w;(void)h;
+    d->AddRectFilled(pt(x,y),pt(x+w,y+h),p.card,7);
 }
-inline void divider(ImDrawList* d,const Palette& p,float x,float y,float w){d->AddLine(pt(x+2,y+.5f),pt(x+w-2,y+.5f),p.line,.65f);}
-inline void label(ImDrawList* d,const Palette& p,float x,float y,const char* s){text(d,x+3,y+10,s,p.text,12);}
-inline void toggle(State& s,const Palette& p,ImDrawList* d,int id,const char* title,bool& value,float x,float y,float w){
-    label(d,p,x,y,title);float sx=x+w-31,sy=y+10;
+inline void divider(ImDrawList* d,const Palette& p,float x,float y,float w){d->AddLine(pt(x+9,y+.5f),pt(x+w-9,y+.5f),p.line,.65f);}
+inline void label(ImDrawList* d,const Palette& p,float x,float y,const char* s){text(d,x+9,y+10,s,p.text,12);}
+inline void toggle(State& s,const Palette& p,ImDrawList* d,int id,const char* title,bool& value,float x,float y,float w,bool enabled=true){
+    text(d,x+9,y+10,title,enabled?p.text:alpha(p.text,.40f),12);float sx=x+w-35,sy=y+10;
     ImGui::PushID(id);
-    if(hit("##switch",sx-5,y+1,35,30))value=!value;
+    if(enabled&&hit("##switch",sx-5,y+1,35,30))value=!value;
     if(!s.switchInit[id]){s.switchInit[id]=true;s.switchMotion[id]=value?1.f:0.f;}
     float& a=s.switchMotion[id];a=approach(a,value?1.f:0.f,ImGui::GetIO().DeltaTime,25);
-    d->AddRectFilled(pt(sx,sy),pt(sx+26,sy+14),mix(p.track,p.blue,a),7);
+    d->AddRectFilled(pt(sx,sy),pt(sx+26,sy+14),alpha(mix(p.track,p.blue,a),enabled?1.f:.40f),7);
     d->AddRect(pt(sx+.5f,sy+.5f),pt(sx+25.5f,sy+13.5f),color(0,0,0,18),7,0,.5f);
     d->AddCircleFilled(pt(sx+7+12*a,sy+7.6f),5.9f,color(0,0,0,35),24);
-    d->AddCircleFilled(pt(sx+7+12*a,sy+7),5.8f,color(255,255,255),24);
+    d->AddCircleFilled(pt(sx+7+12*a,sy+7),5.8f,color(255,255,255,enabled?255:130),24);
     ImGui::PopID();
 }
 inline void info(ImDrawList* d,const Palette& p,float x,float y,float w,const char* left,const char* right){
-    label(d,p,x,y,left);text(d,x+w-3-tw(right,12),y+10,right,p.muted,12);
+    label(d,p,x,y,left);float avail=std::max(12.f,w-18-tw(left,12)-8);float size=std::min(12.f,12.f*avail/std::max(1.f,tw(right,12)));size=std::max(9.5f,size);
+    d->PushClipRect(pt(x+9+tw(left,12)+5,y),pt(x+w-9,y+34),true);text(d,x+w-9-tw(right,size),y+10,right,p.muted,size);d->PopClipRect();
 }
 inline void slider(const Palette& p,ImDrawList* d,const char* title,float& value,float x,float y,float w){
     text(d,x+11,y+10,title,p.text,13);
@@ -190,7 +217,7 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
     ImDrawList* d=ImGui::GetWindowDrawList();ImVec2 o=ImGui::GetCursorScreenPos();
     float dt=ImGui::GetIO().DeltaTime;s.fade=approach(s.fade,1.f,dt,18);
     float pad=w>=400?24.f:12.f;
-    float xx=o.x+pad+(1-s.fade)*3, yy=o.y+3, ww=w-2*pad-(1-s.fade)*3-(s.page==4?8.f:0.f);
+    float xx=o.x+pad+(1-s.fade)*3, yy=o.y+3, ww=w-2*pad-(1-s.fade)*3-8.f;
     ImGui::PushID(s.page);
     switch(s.page){
     case 0:
@@ -202,11 +229,11 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
         text(d,xx+2,yy,"我的设备",p.muted,12);yy+=18;
         card(d,p,xx,yy,ww,68);info(d,p,xx,yy,ww,"Rain Keyboard",s.bluetooth?"已连接":"未连接");divider(d,p,xx,yy+34,ww);info(d,p,xx,yy+34,ww,"Rain Mouse",s.bluetooth?"已连接":"未连接");yy+=68;break;
     case 2:
-        card(d,p,xx,yy,ww,102);toggle(s,p,d,2,"允许通知",s.notify,xx,yy,ww);divider(d,p,xx,yy+34,ww);toggle(s,p,d,3,"显示预览",s.preview,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,4,"专注模式",s.focus,xx,yy+68,ww);yy+=102;break;
+        card(d,p,xx,yy,ww,102);toggle(s,p,d,2,"允许通知",s.notify,xx,yy,ww);divider(d,p,xx,yy+34,ww);toggle(s,p,d,3,"显示预览",s.preview,xx,yy+34,ww,s.notify);divider(d,p,xx,yy+68,ww);toggle(s,p,d,4,"专注模式",s.focus,xx,yy+68,ww,s.notify);yy+=102;break;
     case 3:
         card(d,p,xx,yy,ww,154);slider(p,d,"输出音量",s.volume,xx,yy,ww);divider(d,p,xx,yy+60,ww);slider(p,d,"提醒音量",s.alert,xx,yy+60,ww);divider(d,p,xx,yy+120,ww);toggle(s,p,d,5,"界面音效",s.sound,xx,yy+120,ww);yy+=154;break;
     case 4:
-        card(d,p,xx,yy,ww,102);info(d,p,xx,yy,ww,"关于本机","Rain UI");divider(d,p,xx,yy+34,ww);toggle(s,p,d,6,"自动更新",s.updates,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,7,"接力",s.handoff,xx,yy+68,ww);yy+=116;
+        card(d,p,xx,yy,ww,102);info(d,p,xx,yy,ww,"本机名称","Rain UI");divider(d,p,xx,yy+34,ww);toggle(s,p,d,6,"自动更新",s.updates,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,7,"接力",s.handoff,xx,yy+68,ww);yy+=116;
         text(d,xx+3,yy,"滚动测试",p.muted,12);yy+=22;
         for(int i=0;i<60;++i){
             // Read-only test rows, not additional system features.
@@ -220,9 +247,9 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
         }
         text(d,xx+3,yy+10,"已到列表底部",p.muted,11);yy+=28;break;
     case 5:{
-        float ah=ww>=345?83:106;card(d,p,xx,yy,ww,ah);appearanceTiles(s,p,d,xx,yy,ww);yy+=ah+11;
+        float ah=ww>=345?83:103;card(d,p,xx,yy,ww,ah);appearanceTiles(s,p,d,xx,yy,ww);yy+=ah+11;
         text(d,xx+10,yy,"主题",p.text,13);yy+=17;
-        float ch=ww>=310?42:65;card(d,p,xx,yy,ww,ch);accents(s,p,d,xx,yy,ww);yy+=ch+11;
+        float ch=ww>=310?42:62;card(d,p,xx,yy,ww,ch);accents(s,p,d,xx,yy,ww);yy+=ch+11;
         text(d,xx+10,yy,"窗口",p.text,13);yy+=17;
         card(d,p,xx,yy,ww,68);toggle(s,p,d,8,"壁纸色调",s.tint,xx,yy,ww);divider(d,p,xx,yy+34,ww);toggle(s,p,d,9,"液态玻璃",s.transparency,xx,yy+34,ww);yy+=68;break;
     }
@@ -231,9 +258,28 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
     case 7:
         card(d,p,xx,yy,ww,102);toggle(s,p,d,12,"定位服务",s.location,xx,yy,ww);divider(d,p,xx,yy+34,ww);toggle(s,p,d,13,"麦克风",s.microphone,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,14,"分析与改进",s.analytics,xx,yy+68,ww);yy+=102;break;
     }
+    // Additional read-only simulated details, without adding pages or system permissions.
+    if(s.page!=4&&s.page!=5){
+        yy+=14;
+        const char* group="详细信息";
+        if(s.page==0)group="网络详情";else if(s.page==1)group="设备详情";
+        else if(s.page==2)group="通知样式";else if(s.page==3)group="输出设备";
+        else if(s.page==6)group="显示信息";else if(s.page==7)group="权限详情";
+        text(d,xx+3,yy,group,p.muted,12);yy+=19;
+        card(d,p,xx,yy,ww,102);
+        switch(s.page){
+        case 0:info(d,p,xx,yy,ww,"自动加入",s.wifi?"开启":"不可用");info(d,p,xx,yy+34,ww,"配置 IP","自动");info(d,p,xx,yy+68,ww,"安全性","WPA2");break;
+        case 1:info(d,p,xx,yy,ww,"设备数量",s.bluetooth?"2":"0");info(d,p,xx,yy+34,ww,"可被发现",s.bluetooth?"开启":"关闭");info(d,p,xx,yy+68,ww,"连接类型","模拟设备");break;
+        case 2:info(d,p,xx,yy,ww,"提醒样式",s.notify?"横幅":"关闭");info(d,p,xx,yy+34,ww,"通知预览",s.notify&&s.preview?"显示":"隐藏");info(d,p,xx,yy+68,ww,"通知来源","本地演示");break;
+        case 3:info(d,p,xx,yy,ww,"输出","内置扬声器");info(d,p,xx,yy+34,ww,"声道","立体声");info(d,p,xx,yy+68,ww,"输入","默认设备");break;
+        case 6:info(d,p,xx,yy,ww,"分辨率","自适应");info(d,p,xx,yy+34,ww,"颜色模式",s.night?"暖色":"标准");info(d,p,xx,yy+68,ww,"显示设备","当前画布");break;
+        case 7:info(d,p,xx,yy,ww,"位置权限",s.location?"允许":"拒绝");info(d,p,xx,yy+34,ww,"音频权限",s.microphone?"允许":"拒绝");info(d,p,xx,yy+68,ww,"数据来源","本地演示");break;
+        }
+        divider(d,p,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);yy+=102;
+    }
     ImGui::PopID();
     // Explicit content extent: only visible rows are painted, but all rows scroll.
-    ImGui::SetCursorScreenPos(pt(o.x+1,yy+18));ImGui::Dummy(pt(1,1));
+    ImGui::SetCursorScreenPos(pt(o.x+1,yy+7));ImGui::Dummy(pt(1,1));
     ImGuiIO& io=ImGui::GetIO();
     const bool touch=io.MouseSource==ImGuiMouseSource_TouchScreen;
     float scroll=ImGui::GetScrollY(),limit=ImGui::GetScrollMaxY();
@@ -268,15 +314,16 @@ inline int draw(State& s,float x,float y,float w,float h){
     s.shade=approach(s.shade,s.isDark()?1.f:0.f,ImGui::GetIO().DeltaTime,12);
     Palette p=palette(s);ImDrawList* d=ImGui::GetWindowDrawList();
     float side=w>=620?190.f:w>=460?148.f:w>=340?120.f:106.f;
-    side=std::min(side,w*.37f);float top=36.f;
+    side=std::min(side,w*.37f);float top=38.f;
     // A single restrained desktop window: straight central seam, no luminous rim.
     d->PushClipRectFullScreen();
-    d->AddRectFilled(pt(x,y),pt(x+side,y+h),p.sidebar,11,ImDrawFlags_RoundCornersLeft);
-    d->AddRectFilled(pt(x+side,y),pt(x+w,y+h),p.content,11,ImDrawFlags_RoundCornersRight);
+    d->AddRectFilled(pt(x,y),pt(x+side,y+h),p.sidebar,10,ImDrawFlags_RoundCornersLeft);
+    d->AddRectFilled(pt(x+side,y),pt(x+w,y+h),p.content,10,ImDrawFlags_RoundCornersRight);
     d->AddLine(pt(x+side,y+.5f),pt(x+side,y+h-.5f),p.line,.7f);
     d->AddLine(pt(x+side+1,y+top-.5f),pt(x+w-1,y+top-.5f),p.line,.65f);
-    d->AddRect(pt(x+.5f,y+.5f),pt(x+w-.5f,y+h-.5f),mix(color(0,0,0,31),color(255,255,255,34),s.shade),11,0,.8f);
-    text(d,x+side+15,y+11,names[s.page],p.text,13);
+    d->AddRect(pt(x+.5f,y+.5f),pt(x+w-.5f,y+h-.5f),mix(color(0,0,0,31),color(255,255,255,34),s.shade),10,0,.8f);
+    text(d,x+side+15,y+9,names[s.page],p.text,16);
+    text(d,x+side+15.35f,y+9,names[s.page],alpha(p.text,.6f),16);
     d->PopClipRect();
     int action=0;const ImU32 dots[]={color(255,95,87),color(255,189,46),color(39,201,63)};
     for(int i=0;i<3;++i){ImGui::PushID(i);

@@ -11,6 +11,7 @@
 #include <vector>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
 static int pixel_w = 0, pixel_h = 0;
@@ -55,12 +56,20 @@ EM_JS(void, install_input, (), {
     c.tabIndex=0;
     const buttons=[0,2,1,3,4];
     let activeTouch=null;
+    const keyboard=document.createElement("input");keyboard.type="search";keyboard.autocomplete="off";keyboard.style.cssText="position:fixed;left:-100px;top:0;width:1px;height:1px;opacity:0;";document.body.appendChild(keyboard);
+    keyboard.addEventListener("input",()=>{_rain_search_reset();for(const ch of keyboard.value)_rain_search_append(ch.codePointAt(0));});
+    keyboard.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key==="Escape"){keyboard.blur();c.focus({preventScroll:true});}});
     function pointer(e,button,down) {
         const r=c.getBoundingClientRect();
         _rain_pointer(e.clientX-r.left,e.clientY-r.top,button,down,e.pointerType==='touch'?1:0);
     }
     c.addEventListener('pointerdown',e=>{
         if(e.pointerType==='touch') {
+            const r=c.getBoundingClientRect(),a=(c.dataset.rainSearchRect||'').split(',').map(Number),x=e.clientX-r.left,y=e.clientY-r.top;
+            if(a.length===4&&a[2]>0&&x>=a[0]&&x<=a[0]+a[2]&&y>=a[1]&&y<=a[1]+a[3]){
+                e.preventDefault();keyboard.value=c.dataset.rainSearch||'';keyboard.focus({preventScroll:true});return;
+            }
+            keyboard.blur();
             if(activeTouch!==null) return;
             activeTouch=e.pointerId;
         }
@@ -129,12 +138,13 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户动浅深强状态已开启关闭名称未模拟数据我允许预览专注输出量提醒界面于本机更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进恢复系统设置");
+    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限搜索本地账户结动浅深强状态已开启关闭名称未模拟数据我允许预览专注输出量提醒界面机更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进详细信息情样加入不可配置被发现类型横幅藏来源演内扬道立体默认辨率适应暖标准当前画布拒绝频最小化");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
     config.OversampleH=1;
     config.OversampleV=1;
     config.PixelSnapH=true;
+    config.RasterizerMultiply=1.08f;
     ImFont* font=io.Fonts->AddFontFromFileTTF("/fonts/chinese.ttc",15.0f*scale,&config,ranges.Data);
     if(!font) return false;
     io.FontDefault=font;
@@ -386,12 +396,32 @@ static lgx::TextSize measure_text(const char* text,float size){
 }
 
 static rain::mac::State mac;
+static ImVec2 normalSize(-1,-1),normalPos(-1,-1),resizeStart,resizeSize,resizePos;
+static int resizeEdges=0;
+static float brightnessView=.72f,nightView=0.f;
 static bool previous_dark=false;
 EM_JS(void, publish_scroll_status,(float scroll,float maximum,int page),{
     Module.canvas.dataset.rainScroll=String(scroll);
     Module.canvas.dataset.rainScrollMax=String(maximum);
     Module.canvas.dataset.rainPage=String(page);
 });
+extern "C" EMSCRIPTEN_KEEPALIVE void rain_search_reset(){mac.search[0]=0;mac.selectY=-1;}
+extern "C" EMSCRIPTEN_KEEPALIVE void rain_search_append(unsigned int cp){
+    char buf[4];int n=0;
+    if(cp<0x80)buf[n++]=char(cp);
+    else if(cp<0x800){buf[n++]=char(0xc0|(cp>>6));buf[n++]=char(0x80|(cp&63));}
+    else if(cp<0x10000){buf[n++]=char(0xe0|(cp>>12));buf[n++]=char(0x80|((cp>>6)&63));buf[n++]=char(0x80|(cp&63));}
+    else if(cp<=0x10ffff){buf[n++]=char(0xf0|(cp>>18));buf[n++]=char(0x80|((cp>>12)&63));buf[n++]=char(0x80|((cp>>6)&63));buf[n++]=char(0x80|(cp&63));}
+    size_t len=std::strlen(mac.search);if(len+n<sizeof(mac.search)){std::memcpy(mac.search+len,buf,n);mac.search[len+n]=0;}
+}
+EM_JS(void, publish_window_state,(float x,float y,float w,float h,int state,float sx,float sy,float sw,float sh,const char* search),{
+    const c=Module.canvas;
+    c.dataset.rainWindow=[x,y,w,h].join(',');
+    c.dataset.rainWindowState=String(state);
+    c.dataset.rainSearchRect=[sx,sy,sw,sh].join(',');
+    c.dataset.rainSearch=UTF8ToString(search);
+});
+EM_JS(void, ready_ui, (), {const l=document.getElementById('rain-loading');if(l)l.hidden=true;});
 EM_JS(int, browser_dark, (), {return window.matchMedia('(prefers-color-scheme: dark)').matches?1:0;});
 static GLuint settings_icon_texture=0;
 static bool init_settings_icons(){
@@ -425,15 +455,44 @@ static void frame(){
     lgx::Surface surf;surf.width=logical_w;surf.height=logical_h;surf.pixelScaleX=io.DisplayFramebufferScale.x;surf.pixelScaleY=io.DisplayFramebufferScale.y;lgx::setSurface(surf);
     lgx::PointerState pointer;pointer.x=io.MousePos.x;pointer.y=io.MousePos.y;pointer.down=ImGui::IsMouseDown(0);pointer.pressed=ImGui::IsMouseClicked(0);pointer.released=ImGui::IsMouseReleased(0);lgx::setPointer(pointer);
     mac.systemDark=browser_dark()!=0;
-    const float width=std::max(1.f,std::min(mac.zoom?1000.f:760.f,logical_w-(mac.zoom?8.f:24.f)));
-    const float targetHeight=std::max(width*.75f,logical_w<500.f?330.f:300.f);
-    const float height=std::max(1.f,std::min(targetHeight,logical_h-(mac.zoom?8.f:24.f)));
-    if(panel_pos.x<0)panel_pos=ImVec2((logical_w-width)*.5f,(logical_h-height)*.5f);
-    ImVec2 m=io.MousePos;
-    if(!closed&&pointer.pressed&&m.x>panel_pos.x+75&&m.x<panel_pos.x+width&&m.y>panel_pos.y&&m.y<panel_pos.y+44){dragging=true;drag_offset=ImVec2(m.x-panel_pos.x,m.y-panel_pos.y);}
-    if(!pointer.down)dragging=false;
-    if(dragging)panel_pos=ImVec2(m.x-drag_offset.x,m.y-drag_offset.y);
+    if(normalSize.x<0){normalSize.x=std::min(760.f,std::max(1.f,logical_w-24.f));normalSize.y=std::min(std::max(normalSize.x*.75f,logical_w<500.f?410.f:300.f),std::max(1.f,logical_h-24.f));}
+    float width=mac.zoom?logical_w:std::min(normalSize.x,logical_w);
+    float height=mac.zoom?logical_h:std::min(normalSize.y,logical_h);
+    if(mac.zoom)panel_pos=ImVec2(0,0);
+    else if(panel_pos.x<0)panel_pos=ImVec2((logical_w-width)*.5f,(logical_h-height)*.5f);
+    ImVec2 mouse=io.MousePos;
+    if(!closed&&!mac.zoom&&pointer.pressed){
+        float rx=mouse.x-panel_pos.x,ry=mouse.y-panel_pos.y;
+        resizeEdges=0;
+        if(rx>=-4&&rx<=width+4&&ry>=-4&&ry<=height+4){
+            if(rx<5)resizeEdges|=1;else if(rx>width-5)resizeEdges|=2;
+            if(ry<4)resizeEdges|=4;else if(ry>height-5)resizeEdges|=8;
+        }
+        if(resizeEdges){resizeStart=mouse;resizeSize=ImVec2(width,height);resizePos=panel_pos;dragging=false;}
+        else if(rx>65&&rx<width&&ry>0&&ry<38){dragging=true;drag_offset=ImVec2(rx,ry);}
+    }
+    if(!pointer.down){dragging=false;resizeEdges=0;}
+    if(!mac.zoom&&resizeEdges){
+        float minW=std::min(300.f,logical_w),minH=std::min(265.f,logical_h);
+        float dx=mouse.x-resizeStart.x,dy=mouse.y-resizeStart.y;
+        if(resizeEdges&1){float right=resizePos.x+resizeSize.x;panel_pos.x=std::clamp(resizePos.x+dx,0.f,std::max(0.f,right-minW));width=right-panel_pos.x;}
+        if(resizeEdges&2)width=std::clamp(resizeSize.x+dx,minW,std::max(minW,logical_w-panel_pos.x));
+        if(resizeEdges&4){float bottom=resizePos.y+resizeSize.y;panel_pos.y=std::clamp(resizePos.y+dy,0.f,std::max(0.f,bottom-minH));height=bottom-panel_pos.y;}
+        if(resizeEdges&8)height=std::clamp(resizeSize.y+dy,minH,std::max(minH,logical_h-panel_pos.y));
+        normalSize=ImVec2(width,height);
+    }else if(dragging&&!mac.zoom)panel_pos=ImVec2(mouse.x-drag_offset.x,mouse.y-drag_offset.y);
+    width=std::clamp(width,1.f,logical_w);height=std::clamp(height,1.f,logical_h);
     panel_pos.x=std::clamp(panel_pos.x,0.f,std::max(0.f,logical_w-width));panel_pos.y=std::clamp(panel_pos.y,0.f,std::max(0.f,logical_h-height));
+    if(!mac.zoom&&!closed&&io.MouseSource!=ImGuiMouseSource_TouchScreen){
+        float rx=mouse.x-panel_pos.x,ry=mouse.y-panel_pos.y;
+        if(rx>=-4&&rx<=width+4&&ry>=-4&&ry<=height+4){
+            bool horiz=rx<5||rx>width-5,vert=ry<4||ry>height-5;
+            if(horiz&&vert)ImGui::SetMouseCursor((rx<5)==(ry<4)?ImGuiMouseCursor_ResizeNWSE:ImGuiMouseCursor_ResizeNESW);
+            else if(horiz)ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            else if(vert)ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        }
+    }
+    if(image_ready)rain::mac::setAvatarTexture((ImTextureID)(intptr_t)wallpaper,image_w/image_h);
     if(mac.isDark()!=previous_dark){
         previous_dark=mac.isDark();lgx::GlassColors c;
         c.primary=previous_dark?lgx::Rgba(.07f,.08f,.10f,1):lgx::Rgba(.98f,.98f,.99f,1);
@@ -441,6 +500,10 @@ static void frame(){
         lgx::setGlassColors(c,true);
     }
     if(!closed){
+        if(!mac.zoom){
+            auto* shadow=ImGui::GetBackgroundDrawList();
+            for(int i=20;i>=1;--i){float r=float(i);shadow->AddRect(ImVec2(panel_pos.x-r,panel_pos.y-r+3),ImVec2(panel_pos.x+width+r,panel_pos.y+height+r+3),IM_COL32(0,0,0,i<8?10:4),10+r,0,2.f);}
+        }
         ImGui::SetNextWindowPos(panel_pos,ImGuiCond_Always);ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);ImGui::SetNextWindowBgAlpha(0);
         ImGui::Begin("###MacSettings",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar);
         panel_pos=ImGui::GetWindowPos();
@@ -450,24 +513,43 @@ static void frame(){
         // The upstream optical renderer remains the only glass shader.
         // All interface elements are now Rain-owned ImGui widgets.
         lgx::PanelStyle panel;panel.corners=lgx::Corners::rounded(11);
-        panel.optics.lensHeightPx=mac.transparency?7:0;panel.optics.lensAmountPx=mac.transparency?5:0;
-        panel.optics.blurPx=mac.transparency?15:20;panel.optics.spectral=0;
-        panel.optics.colorBoost=false;panel.optics.saturation=mac.tint?.65f:.15f;
+        panel.optics.lensHeightPx=mac.transparency?9:0;panel.optics.lensAmountPx=mac.transparency?9:0;
+        panel.optics.blurPx=mac.transparency?21:13;panel.optics.spectral=0;
+        panel.optics.colorBoost=mac.tint;panel.optics.saturation=mac.tint?1.23f:.12f;
         panel.surfaceMode=lgx::SurfaceMode::Overlay;
         panel.surface=previous_dark?lgx::Rgba(.03f,.05f,.09f,.10f):lgx::Rgba(1,1,1,.035f);
-        panel.edgeOn=false;panel.shadowOn=true;panel.shadow.radiusDp=24;
+        panel.edgeOn=false;panel.shadowOn=false;panel.shadow.radiusDp=24;
         dl->PushClipRectFullScreen();lgx::drawPanel(panel,area);dl->PopClipRect();
         int action=rain::mac::draw(mac,area.left,area.top,width,height);
-        if(action==1||action==2){closed=true;mac.minimized=action==2;dragging=false;}
-        if(action==3){mac.zoom=!mac.zoom;panel_pos=ImVec2(-1,-1);}
+        if(action==1||action==2){
+            closed=true;mac.minimized=action==2;dragging=false;resizeEdges=0;mac.searchX=mac.searchY=mac.searchW=mac.searchH=0;
+            if(action==1){rain::mac::choosePage(mac,4);mac.changedPage=true;mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
+        }
+        if(action==3){if(!mac.zoom){normalPos=panel_pos;mac.zoom=true;}else{mac.zoom=false;panel_pos=normalPos;}dragging=false;resizeEdges=0;}
         ImGui::End();
     }else{
-        ImGui::SetNextWindowPos(ImVec2(logical_w*.5f,logical_h-26),ImGuiCond_Always,ImVec2(.5f,1));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12,8));
-        ImGui::Begin("###restore",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoMove);
-        if(ImGui::Button("恢复系统设置",ImVec2(134,32))){closed=false;mac.minimized=false;}
-        ImGui::End();ImGui::PopStyleVar();
+        mac.searchW=mac.searchH=0;
+        const float dockW=mac.minimized?152.f:110.f,dockH=58.f;
+        ImGui::SetNextWindowPos(ImVec2(logical_w*.5f,logical_h-15),ImGuiCond_Always,ImVec2(.5f,1));
+        ImGui::SetNextWindowSize(ImVec2(dockW,dockH),ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0);
+        ImGui::Begin("###dock",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
+        ImVec2 o=ImGui::GetWindowPos();auto* d=ImGui::GetWindowDrawList();using namespace rain::mac;
+        d->PushClipRectFullScreen();d->AddRectFilled(pt(o.x,o.y+2),pt(o.x+dockW,o.y+dockH+2),color(0,0,0,38),14);
+        d->AddRectFilled(o,pt(o.x+dockW,o.y+dockH),color(245,245,250,210),14);d->AddRect(o,pt(o.x+dockW,o.y+dockH),color(255,255,255,145),14);
+        if(mac.minimized){d->AddRectFilled(pt(o.x+9,o.y+9),pt(o.x+62,o.y+44),color(250,250,252),5);d->AddRectFilled(pt(o.x+9,o.y+9),pt(o.x+26,o.y+44),color(187,197,208),5,ImDrawFlags_RoundCornersLeft);icon(d,4,o.x+12,o.y+16,12);text(d,o.x+69,o.y+14,"系统设置",color(45,46,50),12);text(d,o.x+69,o.y+30,"已最小化",color(100,101,108),10);}
+        else{icon(d,4,o.x+8,o.y+8,36);text(d,o.x+47,o.y+18,"系统设置",color(45,46,50),12);}
+        d->AddCircleFilled(pt(o.x+dockW*.5f,o.y+dockH-4),1.5f,color(65,65,69));d->PopClipRect();
+        if(hit("##dock-launch",o.x,o.y,dockW,dockH)){closed=false;mac.minimized=false;}
+        ImGui::End();
     }
+    brightnessView=rain::mac::approach(brightnessView,mac.brightness,io.DeltaTime,12);
+    nightView=rain::mac::approach(nightView,mac.night?1.f:0.f,io.DeltaTime,10);
+    auto* overlay=ImGui::GetForegroundDrawList();
+    if(brightnessView<.72f)overlay->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(0,0,0,int((.72f-brightnessView)*155)));
+    else overlay->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(255,255,255,int((brightnessView-.72f)*40)));
+    if(nightView>.001f)overlay->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(255,158,69,int(nightView*42)));
+    publish_window_state(panel_pos.x,panel_pos.y,width,height,closed?(mac.minimized?2:1):(mac.zoom?3:0),mac.searchX,mac.searchY,mac.searchW,mac.searchH,mac.search);
     publish_scroll_status(mac.bodyScroll,mac.bodyMax,mac.page);
     ImGui::Render();
     if(!ensure_scene()){publish_render_status(0,render_errors,capture_count,paint_count);return;}
@@ -475,7 +557,7 @@ static void frame(){
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());check_gl("imgui");
     present_scene();
     static int frame_count=0;
-    if(++frame_count%15==0)publish_render_status(image_ready&&scene_ok,render_errors,capture_count,paint_count);
+    if(++frame_count%15==0){publish_render_status(image_ready&&scene_ok,render_errors,capture_count,paint_count);if(image_ready&&scene_ok)ready_ui();}
 }
 
 int main(){
