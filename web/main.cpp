@@ -147,12 +147,12 @@ static bool load_font(float scale) {
 static GLuint glass_program=0, glass_vao=0, wallpaper=0;
 static float image_w=1, image_h=1;
 static bool image_ready=false;
-static float refraction=0.75f, blur=0.52f, highlight=0.72f;
+static float refraction=0.95f, blur=0.63f, highlight=0.66f;
 static ImVec2 panel_pos(-1,-1), drag_offset(0,0), motion(0,0);
-static bool dragging=false, dark_glass=true;
+static bool dragging=false, dark_glass=false;
 static bool minimized=false, closed=false;
 static float panel_height=0;
-static float toggle_anim=1;
+static float toggle_anim=0;
 
 extern "C" EMSCRIPTEN_KEEPALIVE void wallpaper_ready(int w,int h) {
     image_w=float(w); image_h=float(h); image_ready=w>0&&h>0;
@@ -181,85 +181,193 @@ static GLuint compile_stage(GLenum kind,const char* code) {
     if(!ok){char log[2048]={};glGetShaderInfoLog(sh,sizeof(log),nullptr,log);emscripten_log(EM_LOG_ERROR,"%s",log);glDeleteShader(sh);return 0;}
     return sh;
 }
-static bool init_glass() {
-    const char* vert=R"GLSL(#version 300 es
-    out vec2 uv;
-    void main(){
-        vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));
-        uv=vec2(p.x,1.0-p.y);
-        gl_Position=vec4(p*2.0-1.0,0,1);
-    })GLSL";
-    const char* frag=R"GLSL(#version 300 es
-    precision highp float;
-    in vec2 uv; out vec4 color;
-    uniform sampler2D wallpaper;
-    uniform vec2 screen, imageSize, velocity;
-    uniform vec4 panel;
-    uniform vec4 material;
-    uniform float ready, time, darkMode;
-    vec3 wall(vec2 p,float lod){
-        vec2 scale=min(vec2(1.0),vec2((screen.x/screen.y)/(imageSize.x/imageSize.y),(screen.y/screen.x)/(imageSize.y/imageSize.x)));
-        vec2 t=clamp((p/screen-0.5)*scale+0.5,0.001,0.999);
-        if(ready<0.5) return mix(vec3(.045,.09,.18),vec3(.19,.39,.56),clamp(p.y/screen.y,0.0,1.0));
-        return textureLod(wallpaper,t,lod).rgb;
-    }
-    float sdRound(vec2 p,vec2 halfSize,float r){
-        vec2 q=abs(p)-halfSize+r;
-        return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;
-    }
-    void main(){
-        vec2 p=uv*screen;
-        vec3 base=wall(p,0.0);
-        if(panel.z<=0.0){color=vec4(base,1);return;}
-        vec2 q=p-panel.xy-panel.zw*0.5;
-        vec2 halfSize=panel.zw*0.5;
-        float r=min(24.0,min(halfSize.x,halfSize.y));
-        float d=sdRound(q,halfSize,r);
-        float shadow=0.34*exp(-max(sdRound(q-vec2(0,8),halfSize,r),0.0)/13.0);
-        base*=1.0-shadow;
-        if(d>1.5){color=vec4(base,1);return;}
-        float mask=1.0-smoothstep(-0.65,0.65,d);
-        float edge=exp(-abs(d)/10.0);
-        vec2 n=normalize(q/(halfSize+0.01)+vec2(0.00001));
-        float lens=material.x*(3.0+14.0*edge);
-        vec2 sampleP=p-n*lens+velocity*0.025*edge;
-        float b=material.y*10.0;
-        float lod=material.y*1.8;
-        vec3 c=wall(sampleP,lod)*0.28;
-        c+=(wall(sampleP+vec2(b,0),lod)+wall(sampleP-vec2(b,0),lod)+wall(sampleP+vec2(0,b),lod)+wall(sampleP-vec2(0,b),lod))*0.12;
-        c+=(wall(sampleP+vec2(b,b)*0.7,lod)+wall(sampleP-vec2(b,b)*0.7,lod)+wall(sampleP+vec2(b,-b)*0.7,lod)+wall(sampleP+vec2(-b,b)*0.7,lod))*0.06;
-        float ca=edge*material.x*2.4;
-        c.r=mix(c.r,wall(sampleP+n*ca,lod).r,edge*0.65);
-        c.b=mix(c.b,wall(sampleP-n*ca,lod).b,edge*0.65);
-        c=mix(c,mix(vec3(.85,.91,.98),vec3(.065,.10,.16),darkMode),mix(.27,.54,darkMode));
-        float rim=exp(-abs(d+0.7)/1.2);
-        float directional=clamp(dot(n,normalize(vec2(-.65,-.8)+velocity*.001)),0.0,1.0);
-        float glint=pow(max(0.0,cos(atan(n.y,n.x)-time*.22)),12.0);
-        c+=material.z*(rim*(.22+.38*directional+.13*glint)+edge*.045);
-        color=vec4(mix(base,clamp(c,0.0,1.0),mask),1.0);
-    })GLSL";
-    GLuint v=compile_stage(GL_VERTEX_SHADER,vert), f=compile_stage(GL_FRAGMENT_SHADER,frag);
-    if(!v||!f)return false;
-    glass_program=glCreateProgram();glAttachShader(glass_program,v);glAttachShader(glass_program,f);glLinkProgram(glass_program);
+
+// 壁纸只在尺寸、图片或模糊参数改变时重新生成高斯模糊纹理。
+// 拖动时直接采样缓存，避免每帧重复执行整屏模糊。
+static GLuint blur_program=0, blur_fbo=0, blur_tex[2]={0,0};
+static int blur_w=0,blur_h=0;
+static float cached_blur=-1,cached_w=0,cached_h=0;
+static bool cached_ready=false;
+static const char* fullscreen_vert=R"GLSL(#version 300 es
+out vec2 uv;
+void main(){
+    vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));
+    uv=vec2(p.x,1.0-p.y);
+    gl_Position=vec4(p*2.0-1.0,0,1);
+})GLSL";
+
+static GLuint make_program(const char* frag){
+    GLuint v=compile_stage(GL_VERTEX_SHADER,fullscreen_vert),f=compile_stage(GL_FRAGMENT_SHADER,frag);
+    if(!v||!f){if(v)glDeleteShader(v);if(f)glDeleteShader(f);return 0;}
+    GLuint p=glCreateProgram();glAttachShader(p,v);glAttachShader(p,f);glLinkProgram(p);
     glDeleteShader(v);glDeleteShader(f);
-    GLint ok=0;glGetProgramiv(glass_program,GL_LINK_STATUS,&ok);
-    if(!ok){char log[2048]={};glGetProgramInfoLog(glass_program,sizeof(log),nullptr,log);emscripten_log(EM_LOG_ERROR,"%s",log);return false;}
-    glGenVertexArrays(1,&glass_vao);glGenTextures(1,&wallpaper);glBindTexture(GL_TEXTURE_2D,wallpaper);
+    GLint ok=0;glGetProgramiv(p,GL_LINK_STATUS,&ok);
+    if(!ok){char log[2048]={};glGetProgramInfoLog(p,sizeof(log),nullptr,log);emscripten_log(EM_LOG_ERROR,"%s",log);glDeleteProgram(p);return 0;}
+    return p;
+}
+static bool init_glass(){
+    const char* gaussian=R"GLSL(#version 300 es
+precision highp float;
+in vec2 uv;out vec4 color;
+uniform sampler2D source;
+uniform vec2 screen,imageSize,axis;
+uniform float sourceLod,ready;
+uniform int mode;
+vec2 cover(vec2 p){
+    float a=(screen.x/screen.y)/(imageSize.x/imageSize.y);
+    return (p-0.5)*vec2(min(a,1.0),min(1.0/a,1.0))+0.5;
+}
+void main(){
+    if(mode==0){
+        vec3 c=ready>0.5?textureLod(source,cover(uv),sourceLod).rgb:
+            mix(vec3(.045,.09,.18),vec3(.19,.39,.56),uv.y);
+        color=vec4(c,1.0);return;
+    }
+    // FBO 纹理以底部为原点；屏幕坐标以顶部为原点。
+    vec2 p=vec2(uv.x,1.0-uv.y);
+    // 9-tap Gaussian，线性采样将相邻权重合并为 5 次采样。
+    vec3 c=texture(source,p).rgb*0.2270270270;
+    c+=(texture(source,p+axis*1.3846153846).rgb+texture(source,p-axis*1.3846153846).rgb)*0.3162162162;
+    c+=(texture(source,p+axis*3.2307692308).rgb+texture(source,p-axis*3.2307692308).rgb)*0.0702702703;
+    color=vec4(c,1.0);
+})GLSL";
+    const char* frag=R"GLSL(#version 300 es
+precision highp float;
+in vec2 uv;out vec4 color;
+uniform sampler2D wallpaper,gaussian;
+uniform vec2 screen,imageSize,velocity;
+uniform vec4 panel,material;
+uniform float ready,darkMode;
+vec2 cover(vec2 p){
+    float a=(screen.x/screen.y)/(imageSize.x/imageSize.y);
+    return (p/screen-0.5)*vec2(min(a,1.0),min(1.0/a,1.0))+0.5;
+}
+vec3 wall(vec2 p){
+    if(ready<0.5)return mix(vec3(.045,.09,.18),vec3(.19,.39,.56),clamp(p.y/screen.y,0.0,1.0));
+    return texture(wallpaper,clamp(cover(p),0.0,1.0)).rgb;
+}
+vec3 soft(vec2 p){
+    if(material.y<0.015)return wall(p);
+    vec2 t=clamp(p/screen,0.0,1.0);
+    return texture(gaussian,vec2(t.x,1.0-t.y)).rgb;
+}
+float sdRound(vec2 p,vec2 halfSize,float r){
+    vec2 q=abs(p)-halfSize+r;
+    return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;
+}
+void main(){
+    vec2 p=uv*screen;
+    vec3 base=wall(p);
+    if(panel.z<=0.0){color=vec4(base,1);return;}
+    vec2 h=panel.zw*0.5,q=p-panel.xy-h;
+    float r=min(25.0,min(h.x,h.y));
+    float d=sdRound(q,h,r);
+    float aa=max(0.35,fwidth(d)*0.8);
+    float shadowDist=sdRound(q-vec2(0,7),h,r);
+    float shadow=0.27*exp(-pow(max(shadowDist,0.0)/19.0,1.35));
+    base*=1.0-shadow;
+    if(d>aa){color=vec4(base,1);return;}
+    float mask=1.0-smoothstep(-aa,aa,d);
+    // 从圆角矩形的有符号距离场求真实边缘法线，而非中心径向拉伸。
+    vec2 g=vec2(sdRound(q+vec2(.5,0),h,r)-sdRound(q-vec2(.5,0),h,r),
+                sdRound(q+vec2(0,.5),h,r)-sdRound(q-vec2(0,.5),h,r));
+    vec2 n=g/max(length(g),.0001);
+    float bevel=min(32.0,max(1.0,min(h.x,h.y)*.7));
+    float t=clamp(-d/bevel,0.0,1.0);
+    // 圆弧玻璃倒角：中心平整，靠近边缘产生连续的透镜偏折。
+    float slope=(1.0-t)/sqrt(max(.035,1.0-(1.0-t)*(1.0-t)));
+    float bend=material.x*min(34.0,slope*10.5)*smoothstep(0.0,0.10,t);
+    vec2 sampleP=p-n*bend;
+    sampleP+=clamp(velocity*.008,vec2(-3),vec2(3))*sin(t*3.14159)*(1.0-t);
+    vec3 c=soft(sampleP);
+    // 极窄的透镜边缘保留清晰细节；强模糊时不混入原图重影。
+    float clearLens=(1.0-smoothstep(0.05,0.72,t))*(1.0-material.y)*material.x*.72;
+    c=mix(c,wall(sampleP),clearLens);
+    float luminance=dot(c,vec3(.2126,.7152,.0722));
+    c=mix(vec3(luminance),c,1.08);
+    vec3 tint=mix(vec3(.94,.97,1.0),vec3(.065,.095,.15),darkMode);
+    c=mix(c,tint,mix(.14,.30,darkMode));
+    float light=dot(n,normalize(vec2(-.56,-.83)));
+    float spec=max(light,0.0);
+    float rim=exp(-abs(d+0.65)/.85);
+    float inner=exp(-pow((d+3.2)/2.0,2.0));
+    // 方向性高光和相对的暗边；不使用整圈发光白线或彩色马赛克。
+    c+=material.z*(rim*(.15+.64*pow(spec,1.8))+inner*.12*spec);
+    c-=material.z*.12*inner*max(-light,0.0);
+    color=vec4(mix(base,clamp(c,0.0,1.0),mask),1.0);
+})GLSL";
+    blur_program=make_program(gaussian);glass_program=make_program(frag);
+    if(!blur_program||!glass_program)return false;
+    glGenVertexArrays(1,&glass_vao);glGenFramebuffers(1,&blur_fbo);glGenTextures(2,blur_tex);
+    glGenTextures(1,&wallpaper);glBindTexture(GL_TEXTURE_2D,wallpaper);
     unsigned char px[]={16,32,54,255};
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,px);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     glGenerateMipmap(GL_TEXTURE_2D);load_wallpaper(wallpaper);return true;
 }
-static void draw_glass(ImVec2 pos,ImVec2 size,float time) {
-    glViewport(0,0,pixel_w,pixel_h);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
-    glUseProgram(glass_program);glBindVertexArray(glass_vao);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,wallpaper);
+
+static bool refresh_blur(){
+    if(cached_w==logical_w&&cached_h==logical_h&&cached_blur==blur&&cached_ready==image_ready)return true;
+    // 低分辨率只用于背景模糊，最终窗口、壁纸和文字仍使用高 DPI。
+    const float down=blur<.18f?1.f:blur<.4f?2.f:3.5f;
+    int w=std::max(1,int(std::ceil(logical_w/down))),h=std::max(1,int(std::ceil(logical_h/down)));
+    glBindFramebuffer(GL_FRAMEBUFFER,blur_fbo);
+    if(w!=blur_w||h!=blur_h){
+        for(GLuint t:blur_tex){
+            glBindTexture(GL_TEXTURE_2D,t);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        }
+        blur_w=w;blur_h=h;
+    }
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,blur_tex[0],0);
+    if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){glBindFramebuffer(GL_FRAMEBUFFER,0);return false;}
+    glViewport(0,0,w,h);glUseProgram(blur_program);glBindVertexArray(glass_vao);
+    auto loc=[](const char* n){return glGetUniformLocation(blur_program,n);};
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,wallpaper);
+    glUniform1i(loc("source"),0);glUniform1i(loc("mode"),0);
+    glUniform2f(loc("screen"),logical_w,logical_h);glUniform2f(loc("imageSize"),image_w,image_h);
+    float coverScale=std::max(logical_w/image_w,logical_h/image_h);
+    glUniform1f(loc("sourceLod"),std::max(0.f,std::log2(down/std::max(.0001f,coverScale))));
+    glUniform1f(loc("ready"),image_ready?1:0);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    // 标准高斯方差可相加，重复水平和垂直 pass 得到连续宽核。
+    float sigma=blur*23.f;
+    float kernelSigma=1.65f*down;
+    int passes=std::clamp(int(std::ceil((sigma*sigma)/(kernelSigma*kernelSigma))),1,16);
+    float step=std::min(1.f,sigma/(kernelSigma*std::sqrt(float(passes))));
+    glUniform1i(loc("mode"),1);
+    for(int i=0;i<passes;i++){
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,blur_tex[1],0);
+        glBindTexture(GL_TEXTURE_2D,blur_tex[0]);glUniform2f(loc("axis"),step/w,0);glDrawArrays(GL_TRIANGLES,0,3);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,blur_tex[0],0);
+        glBindTexture(GL_TEXTURE_2D,blur_tex[1]);glUniform2f(loc("axis"),0,step/h);glDrawArrays(GL_TRIANGLES,0,3);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    cached_w=logical_w;cached_h=logical_h;cached_blur=blur;cached_ready=image_ready;
+    return true;
+}
+static void draw_glass(ImVec2 pos,ImVec2 size,float time){
+    glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
+    glActiveTexture(GL_TEXTURE0);
+    bool ok=refresh_blur();
+    glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,pixel_w,pixel_h);
+    glUseProgram(glass_program);glBindVertexArray(glass_vao);
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,wallpaper);
+    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,blur_tex[0]);
     auto loc=[](const char* n){return glGetUniformLocation(glass_program,n);};
-    glUniform1i(loc("wallpaper"),0);glUniform2f(loc("screen"),logical_w,logical_h);glUniform2f(loc("imageSize"),image_w,image_h);
-    glUniform4f(loc("panel"),pos.x,pos.y,size.x,size.y);glUniform4f(loc("material"),refraction,blur,highlight,0);
-    glUniform2f(loc("velocity"),motion.x,motion.y);glUniform1f(loc("ready"),image_ready?1:0);glUniform1f(loc("time"),time);glUniform1f(loc("darkMode"),dark_glass?1:0);
-    glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(0);glUseProgram(0);
+    glUniform1i(loc("wallpaper"),0);glUniform1i(loc("gaussian"),1);
+    glUniform2f(loc("screen"),logical_w,logical_h);glUniform2f(loc("imageSize"),image_w,image_h);
+    glUniform4f(loc("panel"),pos.x,pos.y,size.x,size.y);
+    glUniform4f(loc("material"),refraction,ok?blur:0.f,highlight,0);
+    glUniform2f(loc("velocity"),motion.x,motion.y);glUniform1f(loc("ready"),image_ready?1:0);glUniform1f(loc("darkMode"),dark_glass?1:0);
+    glDrawArrays(GL_TRIANGLES,0,3);glActiveTexture(GL_TEXTURE0);glBindVertexArray(0);glUseProgram(0);
 }
 static bool mac_switch(const char* label,bool* value,float& anim){
     ImGui::PushID(label);
@@ -286,7 +394,7 @@ static void frame() {
     last_frame=now;
     ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
     const ImVec2 screen=io.DisplaySize;
-    float width=std::max(1.f,std::min(420.f,screen.x*0.86f));
+    float width=std::max(1.f,std::min(390.f,screen.x*0.82f));
     float full=std::max(1.f,std::min(320.f,screen.y-16.f));
     float target=minimized?46.f:full;
     if(panel_height<=0)panel_height=target;
@@ -310,6 +418,7 @@ static void frame() {
     st.Colors[ImGuiCol_FrameBg]=dark_glass?ImVec4(1,1,1,.14f):ImVec4(0,0,0,.10f);
     st.Colors[ImGuiCol_FrameBgHovered]=dark_glass?ImVec4(1,1,1,.22f):ImVec4(0,0,0,.17f);
     st.Colors[ImGuiCol_FrameBgActive]=st.Colors[ImGuiCol_FrameBgHovered];
+    const ImVec2 drawn_pos=panel_pos;
     if(!closed) {
         ImGui::SetNextWindowPos(panel_pos,ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);
@@ -327,7 +436,7 @@ static void frame() {
             if(clicked){if(i==0)closed=true;else if(i==1)minimized=!minimized;else{minimized=false;panel_pos=ImVec2((screen.x-width)*.5f,(screen.y-full)*.5f);}}
             ImGui::PopID();
         }
-        const char* name="Rain · Liquid Glass";
+        const char* name="Rain · Glass v0.6";
         ImVec2 ts=ImGui::CalcTextSize(name);
         dl->AddText(ImVec2(panel_pos.x+std::max(82.f,(width-ts.x)*.5f),panel_pos.y+15),ImGui::GetColorU32(ImGuiCol_Text),name);
         dl->AddLine(ImVec2(panel_pos.x+12,panel_pos.y+44),ImVec2(panel_pos.x+width-12,panel_pos.y+44),dark_glass?IM_COL32(255,255,255,35):IM_COL32(0,0,0,30));
@@ -359,7 +468,7 @@ static void frame() {
         ImGui::End();
     }
     ImGui::Render();
-    draw_glass(!closed&&ImGui::FindWindowByName(title)?ImGui::FindWindowByName(title)->Pos:panel_pos,closed?ImVec2(0,0):ImVec2(width,height),float(now/1000.0));
+    draw_glass(drawn_pos,closed?ImVec2(0,0):ImVec2(width,height),float(now/1000.0));
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 
