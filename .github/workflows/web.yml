@@ -15,18 +15,52 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Emscripten
+      - name: Restore build dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/emsdk
+            /tmp/imgui
+            /tmp/rain-font
+            /tmp/rain-obj
+          key: rain-web-v3-${{ runner.os }}-${{ runner.arch }}-emsdk-3.1.74-imgui-1.91.4-O1
+      - name: Prepare dependencies
+        shell: bash
         run: |
-          git clone --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/emsdk
-          /tmp/emsdk/emsdk install 3.1.74
+          if [ ! -x /tmp/emsdk/upstream/emscripten/em++ ]; then
+            git clone --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/emsdk
+            /tmp/emsdk/emsdk install 3.1.74
+          fi
           /tmp/emsdk/emsdk activate 3.1.74
-      - name: Fetch matching Dear ImGui
-        run: git clone --depth 1 --branch v1.91.4 https://github.com/ocornut/imgui.git /tmp/imgui
-      - name: Install Chinese font
+          if [ ! -f /tmp/imgui/imgui.cpp ]; then
+            git clone --depth 1 --branch v1.91.4 https://github.com/ocornut/imgui.git /tmp/imgui
+          fi
+          if [ ! -s /tmp/rain-font/chinese.ttc ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y fonts-wqy-microhei
+            mkdir -p /tmp/rain-font
+            cp /usr/share/fonts/truetype/wqy/wqy-microhei.ttc /tmp/rain-font/chinese.ttc
+            cp /usr/share/doc/fonts-wqy-microhei/copyright /tmp/rain-font/LICENSE.txt
+          fi
+      - name: Build cached ImGui core
+        shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y fonts-wqy-microhei
-          test -s /usr/share/fonts/truetype/wqy/wqy-microhei.ttc
+          source /tmp/emsdk/emsdk_env.sh
+          mkdir -p /tmp/rain-obj
+          if [ ! -s /tmp/rain-obj/libimgui.a ]; then
+            flags=(-I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O1 -sUSE_SDL=2 -DIMGUI_IMPL_OPENGL_ES3)
+            em++ "${flags[@]}" -c /tmp/imgui/backends/imgui_impl_sdl2.cpp -o /tmp/rain-obj/imgui_impl_sdl2.o
+            pids=()
+            for src in imgui.cpp imgui_draw.cpp imgui_widgets.cpp imgui_tables.cpp imgui_demo.cpp backends/imgui_impl_opengl3.cpp; do
+              obj="/tmp/rain-obj/$(basename "$src" .cpp).o"
+              em++ "${flags[@]}" -c "/tmp/imgui/$src" -o "$obj" &
+              pids+=("$!")
+            done
+            failed=0
+            for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+            test "$failed" = 0
+            emar rcs /tmp/rain-obj/libimgui.a /tmp/rain-obj/*.o
+          fi
       - name: Compile WebAssembly
         shell: bash
         run: |
@@ -35,17 +69,20 @@ jobs:
           cat > /tmp/shell.html <<'EOF'
           <!doctype html>
           <html lang="zh-CN">
-          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rain-IMGUI</title>
+          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Cache-Control" content="no-cache"><title>Rain-IMGUI v0.3</title>
           <style>html,body{margin:0;padding:0;background:#22262e;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}#canvas{position:fixed;inset:0;display:block;width:100%!important;height:100%!important;touch-action:none;outline:none;border:0}</style></head>
           <body><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
           <script>var Module={canvas:document.getElementById('canvas')};</script>
           {{{ SCRIPT }}}
           </body></html>
           EOF
-          em++ web/main.cpp /tmp/imgui/imgui.cpp /tmp/imgui/imgui_draw.cpp /tmp/imgui/imgui_widgets.cpp /tmp/imgui/imgui_tables.cpp /tmp/imgui/imgui_demo.cpp /tmp/imgui/backends/imgui_impl_sdl2.cpp /tmp/imgui/backends/imgui_impl_opengl3.cpp -I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O2 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 --preload-file /usr/share/fonts/truetype/wqy/wqy-microhei.ttc@/fonts/chinese.ttc -DIMGUI_IMPL_OPENGL_ES3 --shell-file /tmp/shell.html -o dist/index.html
-          test -s dist/index.wasm
-          test -s dist/index.data
-          cp /usr/share/doc/fonts-wqy-microhei/copyright dist/FONT-LICENSE.txt
+          name="rain-${GITHUB_SHA:0:12}"
+          em++ web/main.cpp /tmp/rain-obj/libimgui.a -I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O1 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 --preload-file /tmp/rain-font/chinese.ttc@/fonts/chinese.ttc -DIMGUI_IMPL_OPENGL_ES3 --shell-file /tmp/shell.html -o "dist/$name.html"
+          test -s "dist/$name.wasm"
+          test -s "dist/$name.data"
+          cp "dist/$name.html" dist/index.html
+          cp /tmp/rain-font/LICENSE.txt dist/FONT-LICENSE.txt
+          printf '%s\n' "$GITHUB_SHA" > dist/version.txt
           touch dist/.nojekyll
       - uses: actions/upload-artifact@v4
         with:
