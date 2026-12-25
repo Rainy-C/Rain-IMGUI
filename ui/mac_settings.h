@@ -287,7 +287,7 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
         card(d,p,xx,yy,ww,102);toggle(s,p,d,2,"允许通知",s.notify,xx,yy,ww);divider(d,p,xx,yy+34,ww);toggle(s,p,d,3,"显示预览",s.preview,xx,yy+34,ww,s.notify);divider(d,p,xx,yy+68,ww);toggle(s,p,d,4,"专注模式",s.focus,xx,yy+68,ww,s.notify);yy+=102;break;
     case 3:
         card(d,p,xx,yy,ww,154);slider(p,d,"输出音量",s.volume,xx,yy,ww);divider(d,p,xx,yy+60,ww);slider(p,d,"提醒音量",s.alert,xx,yy+60,ww);divider(d,p,xx,yy+120,ww);toggle(s,p,d,5,"界面音效",s.sound,xx,yy+120,ww);yy+=154;break;
-    case 4:
+    case 4:{
         card(d,p,xx,yy,ww,102);if(hit("##about",xx,yy,ww,34))openDetail(s,2);
         float ah=s.aboutHover.step(ImGui::IsItemHovered()?1.f:0.f,dt,.16f);d->AddRectFilled(pt(xx,yy),pt(xx+ww,yy+34),alpha(p.hover,ah),7,ImDrawFlags_RoundCornersTop);
         info(d,p,xx,yy,ww-13,"本机名称","Rain UI");chevron(d,xx+ww-11,yy+17,p.muted);divider(d,p,xx,yy+34,ww);toggle(s,p,d,6,"自动更新",s.updates,xx,yy+34,ww);divider(d,p,xx,yy+68,ww);toggle(s,p,d,7,"接力",s.handoff,xx,yy+68,ww);yy+=116;
@@ -303,6 +303,7 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
             yy+=34;
         }
         text(d,xx+3,yy+10,"已到列表底部",p.muted,11);yy+=28;break;
+    }
     case 5:{
         float ah=ww>=345?83:103;card(d,p,xx,yy,ww,ah);appearanceTiles(s,p,d,xx,yy,ww);yy+=ah+11;
         text(d,xx+10,yy,"主题",p.text,13);yy+=17;
