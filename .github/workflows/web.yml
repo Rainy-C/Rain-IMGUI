@@ -61,6 +61,12 @@ jobs:
             test "$failed" = 0
             emar rcs /tmp/rain-obj/libimgui.a /tmp/rain-obj/*.o
           fi
+      - name: Fetch pinned LiquidGlass-Cpp
+        run: |
+          git init /tmp/liquidglass
+          git -C /tmp/liquidglass remote add origin https://github.com/SilentEaves/LiquidGlass-Cpp.git
+          git -C /tmp/liquidglass fetch --depth 1 origin b7df81d8f8ed9eec718427afb46a6ed51c7ba46d
+          git -C /tmp/liquidglass checkout --detach FETCH_HEAD
       - name: Compile WebAssembly
         shell: bash
         run: |
@@ -69,7 +75,7 @@ jobs:
           cat > /tmp/shell.html <<'EOF'
           <!doctype html>
           <html lang="zh-CN">
-          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Cache-Control" content="no-cache"><title>Rain-IMGUI · Liquid Glass</title>
+          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Cache-Control" content="no-cache"><title>Rain-IMGUI · LiquidGlass-Cpp</title>
           <style>html,body{margin:0;padding:0;background:#22262e;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}#canvas{position:fixed;inset:0;display:block;width:100%!important;height:100%!important;touch-action:none;outline:none;border:0}</style></head>
           <body><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
           <script>var Module={canvas:document.getElementById('canvas')};</script>
@@ -77,11 +83,13 @@ jobs:
           </body></html>
           EOF
           name="rain-${GITHUB_SHA:0:12}"
-          em++ web/main.cpp /tmp/rain-obj/libimgui.a -I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O1 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 --preload-file /tmp/rain-font/chinese.ttc@/fonts/chinese.ttc -DIMGUI_IMPL_OPENGL_ES3 --shell-file /tmp/shell.html -o "dist/$name.html"
+          em++ web/main.cpp /tmp/liquidglass/*.cpp /tmp/rain-obj/libimgui.a -I/tmp/liquidglass -I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O1 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 --preload-file /tmp/rain-font/chinese.ttc@/fonts/chinese.ttc -DIMGUI_IMPL_OPENGL_ES3 --shell-file /tmp/shell.html -o "dist/$name.html"
           test -s "dist/$name.wasm"
           test -s "dist/$name.data"
           cp "dist/$name.html" dist/index.html
           cp /tmp/rain-font/LICENSE.txt dist/FONT-LICENSE.txt
+          cp /tmp/liquidglass/LICENSE dist/LIQUIDGLASS-LICENSE.txt
+          cp /tmp/liquidglass/NOTICE dist/LIQUIDGLASS-NOTICE.txt
           cp HZ0PcI_WgAAd3YR.jpg dist/wallpaper.jpg
           test -s dist/wallpaper.jpg
           printf '%s\n' "$GITHUB_SHA" > dist/version.txt
