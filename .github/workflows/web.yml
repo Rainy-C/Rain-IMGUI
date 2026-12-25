@@ -22,6 +22,11 @@ jobs:
           /tmp/emsdk/emsdk activate 3.1.74
       - name: Fetch matching Dear ImGui
         run: git clone --depth 1 --branch v1.91.4 https://github.com/ocornut/imgui.git /tmp/imgui
+      - name: Install Chinese font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-wqy-microhei
+          test -s /usr/share/fonts/truetype/wqy/wqy-microhei.ttc
       - name: Compile WebAssembly
         shell: bash
         run: |
@@ -29,16 +34,18 @@ jobs:
           mkdir -p dist
           cat > /tmp/shell.html <<'EOF'
           <!doctype html>
-          <html lang="en">
+          <html lang="zh-CN">
           <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rain-IMGUI</title>
-          <style>html,body{margin:0;background:#22262e;height:100%;overflow:hidden}canvas{display:block;max-width:100vw;max-height:100vh;touch-action:none;margin:auto}</style></head>
+          <style>html,body{margin:0;padding:0;background:#22262e;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}#canvas{position:fixed;inset:0;display:block;width:100%!important;height:100%!important;touch-action:none;outline:none;border:0}</style></head>
           <body><canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
           <script>var Module={canvas:document.getElementById('canvas')};</script>
           {{{ SCRIPT }}}
           </body></html>
           EOF
-          em++ web/main.cpp /tmp/imgui/imgui.cpp /tmp/imgui/imgui_draw.cpp /tmp/imgui/imgui_widgets.cpp /tmp/imgui/imgui_tables.cpp /tmp/imgui/imgui_demo.cpp /tmp/imgui/backends/imgui_impl_sdl2.cpp /tmp/imgui/backends/imgui_impl_opengl3.cpp -I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O2 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -DIMGUI_IMPL_OPENGL_ES3 --shell-file /tmp/shell.html -o dist/index.html
+          em++ web/main.cpp /tmp/imgui/imgui.cpp /tmp/imgui/imgui_draw.cpp /tmp/imgui/imgui_widgets.cpp /tmp/imgui/imgui_tables.cpp /tmp/imgui/imgui_demo.cpp /tmp/imgui/backends/imgui_impl_sdl2.cpp /tmp/imgui/backends/imgui_impl_opengl3.cpp -I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O2 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 --preload-file /usr/share/fonts/truetype/wqy/wqy-microhei.ttc@/fonts/chinese.ttc -DIMGUI_IMPL_OPENGL_ES3 --shell-file /tmp/shell.html -o dist/index.html
           test -s dist/index.wasm
+          test -s dist/index.data
+          cp /usr/share/doc/fonts-wqy-microhei/copyright dist/FONT-LICENSE.txt
           touch dist/.nojekyll
       - uses: actions/upload-artifact@v4
         with:
