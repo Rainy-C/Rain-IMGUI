@@ -7,19 +7,14 @@
 #include "imgui_internal.h"
 #include "imgui_impl_opengl3.h"
 #include "GlassUI.h"
+#include "../ui/mac_settings.h"
 #include <vector>
 #include <cstdint>
 
-static int theme = 0;
-static bool options[6] = {true,false,true,false,false,true};
-static float refresh = 60.0f;
-static bool demo = false;
-static int counter = 0;
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
 static int pixel_w = 0, pixel_h = 0;
 static float logical_w = 0, logical_h = 0, density = 1;
 static double last_frame = 0;
-static const char* title = "###RainGlass";
 
 extern "C" {
 EMSCRIPTEN_KEEPALIVE void rain_pointer(float x, float y, int button, int down, int touch) {
@@ -133,7 +128,7 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-    builder.AddText("液态玻璃原版组件演示开关滑块按钮点击次数首页发现消息我的深色模式恢复窗口外观设置确认取消预览折射壁纸正在加载");
+    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限本地预览浅深动强状态已开启关闭名称未模拟数据我允许专注输出量提醒界面于机更新力壁纸液玻璃节夜位服务麦克风分析改进仅演·不修置恢复系统设置");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
     config.OversampleH=1;
@@ -178,30 +173,6 @@ static GLuint compile_stage(GLenum kind,const char* code) {
     GLint ok=0; glGetShaderiv(sh,GL_COMPILE_STATUS,&ok);
     if(!ok){char log[2048]={};glGetShaderInfoLog(sh,sizeof(log),nullptr,log);emscripten_log(EM_LOG_ERROR,"%s",log);glDeleteShader(sh);return 0;}
     return sh;
-}
-
-// 壁纸只在尺寸、图片或模糊参数改变时重新生成高斯模糊纹理。
-// 拖动时直接采样缓存，避免每帧重复执行整屏模糊。
-static GLuint blur_program=0, blur_fbo=0, blur_tex[2]={0,0};
-static int blur_w=0,blur_h=0;
-static float cached_blur=-1,cached_w=0,cached_h=0;
-static bool cached_ready=false;
-static const char* fullscreen_vert=R"GLSL(#version 300 es
-out vec2 uv;
-void main(){
-    vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));
-    uv=vec2(p.x,1.0-p.y);
-    gl_Position=vec4(p*2.0-1.0,0,1);
-})GLSL";
-
-static GLuint make_program(const char* frag){
-    GLuint v=compile_stage(GL_VERTEX_SHADER,fullscreen_vert),f=compile_stage(GL_FRAGMENT_SHADER,frag);
-    if(!v||!f){if(v)glDeleteShader(v);if(f)glDeleteShader(f);return 0;}
-    GLuint p=glCreateProgram();glAttachShader(p,v);glAttachShader(p,f);glLinkProgram(p);
-    glDeleteShader(v);glDeleteShader(f);
-    GLint ok=0;glGetProgramiv(p,GL_LINK_STATUS,&ok);
-    if(!ok){char log[2048]={};glGetProgramInfoLog(p,sizeof(log),nullptr,log);emscripten_log(EM_LOG_ERROR,"%s",log);glDeleteProgram(p);return 0;}
-    return p;
 }
 
 static bool init_wallpaper(){
@@ -412,19 +383,14 @@ static lgx::TextSize measure_text(const char* text,float size){
     ImVec2 v=ImGui::GetFont()->CalcTextSizeA(size,1e6f,0,text);
     lgx::TextSize r;r.width=v.x;r.height=v.y;return r;
 }
-static lgx::PillButton pill;
-static lgx::Toggle glass_toggle;
-static lgx::Slider glass_slider;
-static lgx::TabStrip glass_tabs;
-static int clicks=0;
+
+static rain::mac::State mac;
 static bool previous_dark=false;
+EM_JS(int, browser_dark, (), {return window.matchMedia('(prefers-color-scheme: dark)').matches?1:0;});
 static bool init_components(){
     lgx::attachCanvasBackend(&canvas_backend);lgx::setScale(1.f);lgx::setBackdropEnabled(true);lgx::setTextMeasurer(measure_text);
     if(!lgx::startup())return false;
-    lgx::GlassColors colors;colors.primary=lgx::Rgba(.98f,.98f,.99f,1);colors.secondary=lgx::Rgba(.90f,.92f,.96f,1);lgx::setGlassColors(colors,false);
-    pill.label="液态玻璃按钮";pill.icon=lgx::iconStar;
-    glass_tabs.titles[0]="首页";glass_tabs.titles[1]="发现";glass_tabs.titles[2]="消息";glass_tabs.titles[3]="我的";
-    glass_tabs.painters[0]=lgx::iconHome;glass_tabs.painters[1]=lgx::iconSearch;glass_tabs.painters[2]=lgx::iconMessage;glass_tabs.painters[3]=lgx::iconProfile;
+    lgx::GlassColors c;c.primary=lgx::Rgba(.98f,.98f,.99f,1);c.secondary=lgx::Rgba(.90f,.92f,.96f,1);lgx::setGlassColors(c,false);
     return true;
 }
 static void frame(){
@@ -434,57 +400,48 @@ static void frame(){
     ImGui_ImplOpenGL3_NewFrame();ImGui::NewFrame();
     lgx::Surface surf;surf.width=logical_w;surf.height=logical_h;surf.pixelScaleX=io.DisplayFramebufferScale.x;surf.pixelScaleY=io.DisplayFramebufferScale.y;lgx::setSurface(surf);
     lgx::PointerState pointer;pointer.x=io.MousePos.x;pointer.y=io.MousePos.y;pointer.down=ImGui::IsMouseDown(0);pointer.pressed=ImGui::IsMouseClicked(0);pointer.released=ImGui::IsMouseReleased(0);lgx::setPointer(pointer);
-    const float width=std::max(1.f,std::min(390.f,logical_w*.86f)),height=std::max(1.f,std::min(320.f,logical_h-16.f));
+    mac.systemDark=browser_dark()!=0;
+    const float width=std::max(1.f,std::min(mac.zoom?1000.f:760.f,logical_w-(mac.zoom?8.f:24.f)));
+    const float height=std::max(1.f,std::min(mac.zoom?720.f:490.f,logical_h-(mac.zoom?8.f:24.f)));
     if(panel_pos.x<0)panel_pos=ImVec2((logical_w-width)*.5f,(logical_h-height)*.5f);
     ImVec2 m=io.MousePos;
-    if(!closed&&pointer.pressed&&m.x>panel_pos.x+70&&m.x<panel_pos.x+width&&m.y>panel_pos.y&&m.y<panel_pos.y+42){dragging=true;drag_offset=ImVec2(m.x-panel_pos.x,m.y-panel_pos.y);}
+    if(!closed&&pointer.pressed&&m.x>panel_pos.x+75&&m.x<panel_pos.x+width&&m.y>panel_pos.y&&m.y<panel_pos.y+44){dragging=true;drag_offset=ImVec2(m.x-panel_pos.x,m.y-panel_pos.y);}
     if(!pointer.down)dragging=false;
     if(dragging)panel_pos=ImVec2(m.x-drag_offset.x,m.y-drag_offset.y);
     panel_pos.x=std::clamp(panel_pos.x,0.f,std::max(0.f,logical_w-width));panel_pos.y=std::clamp(panel_pos.y,0.f,std::max(0.f,logical_h-height));
-    if(glass_toggle.on!=previous_dark){
-        previous_dark=glass_toggle.on;lgx::GlassColors c;
+    if(mac.isDark()!=previous_dark){
+        previous_dark=mac.isDark();lgx::GlassColors c;
         c.primary=previous_dark?lgx::Rgba(.07f,.08f,.10f,1):lgx::Rgba(.98f,.98f,.99f,1);
         c.secondary=previous_dark?lgx::Rgba(.11f,.12f,.16f,1):lgx::Rgba(.90f,.92f,.96f,1);
         lgx::setGlassColors(c,true);
     }
     if(!closed){
         ImGui::SetNextWindowPos(panel_pos,ImGuiCond_Always);ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);ImGui::SetNextWindowBgAlpha(0);
-        ImGui::Begin("###OriginalGlass",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("###MacSettings",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar);
+        panel_pos=ImGui::GetWindowPos();
         auto* dl=ImGui::GetWindowDrawList();
         lgx::Box area(panel_pos.x,panel_pos.y,panel_pos.x+width,panel_pos.y+height);
         lgx::setHostBounds(area);
-        lgx::PanelStyle panel;panel.corners=lgx::Corners::rounded(24);
-        panel.optics.lensHeightPx=30;panel.optics.lensAmountPx=48;panel.optics.blurPx=2;panel.optics.spectral=.18f;
-        panel.optics.colorBoost=true;panel.optics.saturation=1.1f;
+        // The upstream optical renderer remains the only glass shader.
+        // All interface elements are now Rain-owned ImGui widgets.
+        lgx::PanelStyle panel;panel.corners=lgx::Corners::rounded(20);
+        panel.optics.lensHeightPx=mac.transparency?30:0;panel.optics.lensAmountPx=mac.transparency?48:0;
+        panel.optics.blurPx=mac.transparency?3:10;panel.optics.spectral=mac.transparency?.18f:0;
+        panel.optics.colorBoost=mac.tint;panel.optics.saturation=mac.tint?1.1f:1.f;
         panel.surfaceMode=lgx::SurfaceMode::Overlay;
         panel.surface=previous_dark?lgx::Rgba(.03f,.05f,.09f,.10f):lgx::Rgba(1,1,1,.035f);
         panel.edge=lgx::EdgeLight::gradient();panel.edge.widthDp=1.f;panel.shadowOn=true;panel.shadow.radiusDp=16;
         dl->PushClipRectFullScreen();lgx::drawPanel(panel,area);dl->PopClipRect();
-        const ImU32 text=previous_dark?IM_COL32(250,250,255,255):IM_COL32(18,29,43,255);
-        const ImU32 dots[]={IM_COL32(255,95,87,255),IM_COL32(255,189,46,255),IM_COL32(39,201,63,255)};
-        for(int i=0;i<3;i++){
-            ImGui::PushID(i);ImGui::SetCursorScreenPos(ImVec2(panel_pos.x+9+i*19,panel_pos.y+9));
-            bool hit=ImGui::InvisibleButton("traffic",ImVec2(18,24));
-            dl->AddCircleFilled(ImVec2(panel_pos.x+18+i*19,panel_pos.y+21),6,dots[i],24);
-            if(hit&&i==0)closed=true;
-            if(hit&&i==2)panel_pos=ImVec2((logical_w-width)*.5f,(logical_h-height)*.5f);
-            ImGui::PopID();
-        }
-        // Keep all layout coordinates tied to the actual ImGui window for this frame.
-        float x=area.left+15,y=area.top,w=area.width()-30;
-        dl->AddText(ImVec2(area.left+74,y+13),text,"LiquidGlass-Cpp 0.8");
-        dl->AddText(ImVec2(x,y+49),text,"原版组件演示");
-        pill.draw(lgx::Box(x,y+78,x+w,y+124));
-        dl->AddText(ImVec2(x,y+137),text,"深色模式");
-        glass_toggle.draw(lgx::Box(x+w-62,y+132,x+w,y+160));
-        dl->AddText(ImVec2(x,y+177),text,"滑块");
-        glass_slider.draw(lgx::Box(x+3,y+198,x+w-3,y+224));
-        glass_tabs.draw(lgx::Box(x,y+244,x+w,y+302));
+        int action=rain::mac::draw(mac,area.left,area.top,width,height);
+        if(action==1||action==2){closed=true;mac.minimized=action==2;dragging=false;}
+        if(action==3){mac.zoom=!mac.zoom;panel_pos=ImVec2(-1,-1);}
         ImGui::End();
     }else{
-        ImGui::SetNextWindowPos(ImVec2(logical_w*.5f,logical_h-30),ImGuiCond_Always,ImVec2(.5f,1));
-        ImGui::Begin("###restore",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize);
-        if(ImGui::Button("恢复窗口"))closed=false;ImGui::End();
+        ImGui::SetNextWindowPos(ImVec2(logical_w*.5f,logical_h-26),ImGuiCond_Always,ImVec2(.5f,1));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12,8));
+        ImGui::Begin("###restore",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoMove);
+        if(ImGui::Button("恢复系统设置",ImVec2(134,32))){closed=false;mac.minimized=false;}
+        ImGui::End();ImGui::PopStyleVar();
     }
     ImGui::Render();
     if(!ensure_scene()){publish_render_status(0,render_errors,capture_count,paint_count);return;}
