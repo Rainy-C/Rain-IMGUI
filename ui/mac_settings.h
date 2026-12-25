@@ -52,46 +52,15 @@ inline Palette palette(const State& s){
 }
 inline constexpr const char* names[]={"无线局域网","蓝牙","通知","声音","通用","外观","显示器","隐私与安全性"};
 inline constexpr const char* descriptions[]={"管理无线网络连接","管理附近设备","选择通知显示方式","调整系统声音","管理系统通用选项","自定义系统的外观与颜色","调整亮度与显示效果","管理隐私和安全权限"};
-// Original vector drawings, aligned to one common square and optical stroke weight.
+// Host supplies the same RGBA atlas on WebGL and Android.
+inline ImTextureID settingsIcons=0;
+inline void setIconAtlas(ImTextureID texture){settingsIcons=texture;}
 inline void icon(ImDrawList* d,int k,float x,float y,float s){
-    static const ImU32 bg[]={IM_COL32(50,133,222,255),IM_COL32(66,125,211,255),IM_COL32(221,66,63,255),IM_COL32(228,91,77,255),IM_COL32(135,140,147,255),IM_COL32(78,80,88,255),IM_COL32(60,137,210,255),IM_COL32(66,125,191,255)};
-    const ImU32 w=color(255,255,255,245);
-    d->AddRectFilled(pt(x,y),pt(x+s,y+s),bg[k],s*.24f);
-    d->AddRectFilled(pt(x+.6f,y+.6f),pt(x+s-.6f,y+s*.48f),color(255,255,255,20),s*.20f,ImDrawFlags_RoundCornersTop);
-    auto p=[&](float a,float b){return pt(x+a*s,y+b*s);};
-    float t=s*.069f;
-    auto line=[&](float a,float b,float c,float e){d->AddLine(p(a,b),p(c,e),w,t);};
-    auto arc=[&](float cx,float cy,float r,float a,float b){d->PathArcTo(p(cx,cy),s*r,a,b,16);d->PathStroke(w,0,t);};
-    if(k==0){
-        arc(.5f,.73f,.40f,-2.30f,-.84f);arc(.5f,.73f,.27f,-2.30f,-.84f);arc(.5f,.73f,.14f,-2.30f,-.84f);
-        d->AddCircleFilled(p(.5f,.73f),s*.045f,w,12);
-    }else if(k==1){
-        line(.48,.16,.48,.84);line(.48,.16,.69,.35);line(.69,.35,.28,.70);
-        line(.28,.30,.69,.65);line(.69,.65,.48,.84);
-    }else if(k==2){
-        // Bell with a flared lip and a separate clapper.
-        d->PathLineTo(p(.22,.69));d->PathBezierCubicCurveTo(p(.34,.57),p(.29,.43),p(.34,.34));
-        d->PathBezierCubicCurveTo(p(.40,.20),p(.60,.20),p(.66,.34));
-        d->PathBezierCubicCurveTo(p(.71,.43),p(.66,.57),p(.78,.69));
-        d->PathFillConvex(w);d->AddCircleFilled(p(.5,.77),s*.058f,w,12);
-    }else if(k==3){
-        const ImVec2 poly[]={p(.18,.39),p(.33,.39),p(.56,.21),p(.56,.79),p(.33,.61),p(.18,.61)};
-        d->AddConvexPolyFilled(poly,6,w);arc(.56,.5,.16,-.83,.83);arc(.56,.5,.27,-.83,.83);
-    }else if(k==4){
-        // Toothed ring with a real open centre, rather than a sun-shaped icon.
-        ImVec2 gear[48];for(int j=0;j<48;++j){float a=6.2831853f*j/48.f;float r=(j%6==1||j%6==2||j%6==3)?.32f:.25f;gear[j]=p(.5f+r*std::cos(a),.5f+r*std::sin(a));}
-        d->AddConcavePolyFilled(gear,48,w);d->AddCircleFilled(p(.5,.5),s*.135f,bg[k],24);
-    }else if(k==5){
-        d->AddCircle(p(.5,.5),s*.30f,w,32,t);
-        d->PathArcTo(p(.5,.5),s*.265f,-1.5707963f,1.5707963f,20);d->PathFillConvex(w);
-    }else if(k==6){
-        d->AddRect(p(.16,.24),p(.84,.66),w,s*.045f,0,t);
-        line(.5,.66,.5,.77);line(.34,.77,.66,.77);
-    }else{
-        arc(.5,.43,.15,3.1415927f,6.2831853f);
-        d->AddRectFilled(p(.29,.42),p(.71,.78),w,s*.07f);
-        d->AddCircleFilled(p(.5,.56),s*.038f,bg[k],12);d->AddRectFilled(p(.478,.56),p(.522,.66),bg[k],1);
-    }
+    if(!settingsIcons||k<0||k>=8)return;
+    constexpr float cell=96.f,width=768.f;
+    d->AddImage(settingsIcons,pt(x,y),pt(x+s,y+s),
+        pt((k*cell+.5f)/width,.5f/cell),
+        pt(((k+1)*cell-.5f)/width,1.f-.5f/cell));
 }
 inline void choosePage(State& s,int i){if(s.page!=i){s.page=i;s.fade=0;s.bodyScroll=0;s.touchArmed=false;s.touchDragging=false;s.touchVelocity=0;s.changedPage=true;}}
 inline void finishChild(float x,float y,float extent,float& scroll){

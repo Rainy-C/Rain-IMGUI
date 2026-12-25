@@ -10,6 +10,7 @@
 #include "../ui/mac_settings.h"
 #include <vector>
 #include <cstdint>
+#include <cstdio>
 
 static EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context;
 static int pixel_w = 0, pixel_h = 0;
@@ -392,6 +393,24 @@ EM_JS(void, publish_scroll_status,(float scroll,float maximum,int page),{
     Module.canvas.dataset.rainPage=String(page);
 });
 EM_JS(int, browser_dark, (), {return window.matchMedia('(prefers-color-scheme: dark)').matches?1:0;});
+static GLuint settings_icon_texture=0;
+static bool init_settings_icons(){
+    constexpr int w=768,h=96;
+    std::vector<unsigned char> pixels(w*h*4);
+    FILE* file=std::fopen("/icons/atlas.rgba","rb");
+    if(!file)return false;
+    const size_t n=std::fread(pixels.data(),1,pixels.size(),file);
+    std::fclose(file);if(n!=pixels.size())return false;
+    glGenTextures(1,&settings_icon_texture);glBindTexture(GL_TEXTURE_2D,settings_icon_texture);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D,0);
+    rain::mac::setIconAtlas((ImTextureID)(intptr_t)settings_icon_texture);
+    return settings_icon_texture!=0&&check_gl("settings icon atlas");
+}
 static bool init_components(){
     lgx::attachCanvasBackend(&canvas_backend);lgx::setScale(1.f);lgx::setBackdropEnabled(true);lgx::setTextMeasurer(measure_text);
     if(!lgx::startup())return false;
@@ -468,7 +487,7 @@ int main(){
     sync_canvas();if(!load_font(density))return 2;
     ImGui::StyleColorsDark();auto& st=ImGui::GetStyle();st.WindowPadding=ImVec2(0,0);st.WindowBorderSize=0;st.WindowRounding=11;st.WindowMinSize=ImVec2(1,1);
     if(!ImGui_ImplOpenGL3_Init("#version 300 es"))return 3;
-    if(!init_wallpaper()||!init_components())return 4;
+    if(!init_wallpaper()||!init_components()||!init_settings_icons())return 4;
     check_gl("startup");
     install_input();emscripten_set_main_loop(frame,0,true);return 0;
 }

@@ -68,6 +68,13 @@ jobs:
           git -C /tmp/liquidglass fetch --depth 1 origin b7df81d8f8ed9eec718427afb46a6ed51c7ba46d
           git -C /tmp/liquidglass checkout --detach FETCH_HEAD
           python3 web/patch_gl_web.py /tmp/liquidglass
+      - name: Rasterize open-source settings icons
+        run: |
+          if ! /usr/bin/python3 -c 'import cairosvg; from PIL import Image' ; then
+            sudo apt-get update -qq
+            sudo apt-get install -y python3-cairosvg python3-pil
+          fi
+          /usr/bin/python3 assets/icons/build.py /tmp/rain-icons
       - name: Compile WebAssembly
         shell: bash
         run: |
@@ -84,13 +91,16 @@ jobs:
           </body></html>
           EOF
           name="rain-${GITHUB_SHA:0:12}"
-          em++ web/main.cpp /tmp/liquidglass/Context.cpp /tmp/liquidglass/Shaders.cpp /tmp/liquidglass/GlassPanel.cpp /tmp/liquidglass/Runtime.cpp /tmp/liquidglass/ColorAdapter.cpp /tmp/liquidglass/SpringSim.cpp /tmp/rain-obj/libimgui.a -I/tmp/liquidglass -I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O1 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 --preload-file /tmp/rain-font/chinese.ttc@/fonts/chinese.ttc -DIMGUI_IMPL_OPENGL_ES3 --shell-file /tmp/shell.html -o "dist/$name.html"
+          em++ web/main.cpp /tmp/liquidglass/Context.cpp /tmp/liquidglass/Shaders.cpp /tmp/liquidglass/GlassPanel.cpp /tmp/liquidglass/Runtime.cpp /tmp/liquidglass/ColorAdapter.cpp /tmp/liquidglass/SpringSim.cpp /tmp/rain-obj/libimgui.a -I/tmp/liquidglass -I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O1 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 --preload-file /tmp/rain-font/chinese.ttc@/fonts/chinese.ttc --preload-file /tmp/rain-icons/atlas.rgba@/icons/atlas.rgba -DIMGUI_IMPL_OPENGL_ES3 --shell-file /tmp/shell.html -o "dist/$name.html"
           test -s "dist/$name.wasm"
           test -s "dist/$name.data"
           cp "dist/$name.html" dist/index.html
           cp /tmp/rain-font/LICENSE.txt dist/FONT-LICENSE.txt
           cp /tmp/liquidglass/LICENSE dist/LIQUIDGLASS-LICENSE.txt
           cp /tmp/liquidglass/NOTICE dist/LIQUIDGLASS-NOTICE.txt
+          mkdir -p dist/icon-sources dist/icons
+          cp assets/icons/*.svg assets/icons/*.txt assets/icons/README.md assets/icons/build.py dist/icon-sources/
+          cp /tmp/rain-icons/*.png dist/icons/
           cp HZ0PcI_WgAAd3YR.jpg dist/wallpaper.jpg
           test -s dist/wallpaper.jpg
           printf '%s\n' "$GITHUB_SHA" > dist/version.txt
