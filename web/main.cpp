@@ -128,7 +128,7 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限本地预览动浅深强状态已开启关闭名称未模拟数据我允许专注输出量提醒界面于机更新力主题窗口壁纸液玻璃节夜位服务麦克风分析改进恢复系统设置");
+    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户动浅深强状态已开启关闭名称未模拟数据我允许预览专注输出量提醒界面于本机更新力主题窗口壁纸液玻璃节夜位服务麦克风分析改进恢复系统设置");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
     config.OversampleH=1;
@@ -402,7 +402,8 @@ static void frame(){
     lgx::PointerState pointer;pointer.x=io.MousePos.x;pointer.y=io.MousePos.y;pointer.down=ImGui::IsMouseDown(0);pointer.pressed=ImGui::IsMouseClicked(0);pointer.released=ImGui::IsMouseReleased(0);lgx::setPointer(pointer);
     mac.systemDark=browser_dark()!=0;
     const float width=std::max(1.f,std::min(mac.zoom?1000.f:760.f,logical_w-(mac.zoom?8.f:24.f)));
-    const float height=std::max(1.f,std::min(mac.zoom?720.f:490.f,logical_h-(mac.zoom?8.f:24.f)));
+    const float targetHeight=std::max(width*.75f,logical_w<500.f?330.f:300.f);
+    const float height=std::max(1.f,std::min(targetHeight,logical_h-(mac.zoom?8.f:24.f)));
     if(panel_pos.x<0)panel_pos=ImVec2((logical_w-width)*.5f,(logical_h-height)*.5f);
     ImVec2 m=io.MousePos;
     if(!closed&&pointer.pressed&&m.x>panel_pos.x+75&&m.x<panel_pos.x+width&&m.y>panel_pos.y&&m.y<panel_pos.y+44){dragging=true;drag_offset=ImVec2(m.x-panel_pos.x,m.y-panel_pos.y);}
@@ -424,13 +425,13 @@ static void frame(){
         lgx::setHostBounds(area);
         // The upstream optical renderer remains the only glass shader.
         // All interface elements are now Rain-owned ImGui widgets.
-        lgx::PanelStyle panel;panel.corners=lgx::Corners::rounded(20);
-        panel.optics.lensHeightPx=mac.transparency?30:0;panel.optics.lensAmountPx=mac.transparency?48:0;
-        panel.optics.blurPx=mac.transparency?3:10;panel.optics.spectral=mac.transparency?.18f:0;
-        panel.optics.colorBoost=mac.tint;panel.optics.saturation=mac.tint?1.1f:1.f;
+        lgx::PanelStyle panel;panel.corners=lgx::Corners::rounded(11);
+        panel.optics.lensHeightPx=mac.transparency?7:0;panel.optics.lensAmountPx=mac.transparency?5:0;
+        panel.optics.blurPx=mac.transparency?15:20;panel.optics.spectral=0;
+        panel.optics.colorBoost=false;panel.optics.saturation=mac.tint?.65f:.15f;
         panel.surfaceMode=lgx::SurfaceMode::Overlay;
         panel.surface=previous_dark?lgx::Rgba(.03f,.05f,.09f,.10f):lgx::Rgba(1,1,1,.035f);
-        panel.edge=lgx::EdgeLight::gradient();panel.edge.widthDp=1.f;panel.shadowOn=true;panel.shadow.radiusDp=16;
+        panel.edgeOn=false;panel.shadowOn=true;panel.shadow.radiusDp=24;
         dl->PushClipRectFullScreen();lgx::drawPanel(panel,area);dl->PopClipRect();
         int action=rain::mac::draw(mac,area.left,area.top,width,height);
         if(action==1||action==2){closed=true;mac.minimized=action==2;dragging=false;}
@@ -459,7 +460,7 @@ int main(){
     if(context<=0||emscripten_webgl_make_context_current(context)!=EMSCRIPTEN_RESULT_SUCCESS)return 1;
     IMGUI_CHECKVERSION();ImGui::CreateContext();ImGuiIO& io=ImGui::GetIO();io.IniFilename=nullptr;io.BackendPlatformName="rain_web_pointer";
     sync_canvas();if(!load_font(density))return 2;
-    ImGui::StyleColorsDark();auto& st=ImGui::GetStyle();st.WindowPadding=ImVec2(0,0);st.WindowBorderSize=0;st.WindowRounding=24;st.WindowMinSize=ImVec2(1,1);
+    ImGui::StyleColorsDark();auto& st=ImGui::GetStyle();st.WindowPadding=ImVec2(0,0);st.WindowBorderSize=0;st.WindowRounding=11;st.WindowMinSize=ImVec2(1,1);
     if(!ImGui_ImplOpenGL3_Init("#version 300 es"))return 3;
     if(!init_wallpaper()||!init_components())return 4;
     check_gl("startup");
