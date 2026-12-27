@@ -28,7 +28,7 @@ inline bool hit(const char* id,float x,float y,float w,float h){
 }
 struct MusicRow {char title[192]={},artist[128]={};};
 struct State {
-    int appearance=0,accent=0,workspacePage=0,lastWorkspace[3]={0,1,7},selected[10]={};
+    int appearance=2,accent=0,workspacePage=0,lastWorkspace[3]={0,1,7},selected[10]={};
     int detail=0; // 0 主页面，1 账户弹层，2 设置弹层
     bool systemDark=false,zoom=false,minimized=false,tint=true,transparency=true,night=false;
     float brightness=.79f,shade=0,fade=1,workspaceFade=1,scrollbarAlpha=0,bodyScroll=0,bodyMax=0,selectY=-1;
@@ -57,12 +57,15 @@ inline Palette palette(const State& s){
     ImU32 high=mix(color(236,230,240),color(43,41,48),t);
     ImU32 on=mix(color(29,27,32),color(230,225,229),t);
     ImU32 onVariant=mix(color(73,69,79),color(202,196,208),t);
-    ImU32 primaryContainer=mix(mix(color(255,251,254),accent,.20f),mix(color(20,18,24),accent,.32f),t);
+    ImU32 primaryContainer=mix(mix(color(255,251,254),accent,.24f),mix(color(20,18,24),accent,.31f),t);
+    if(s.accent==0&&weight>.99f)primaryContainer=mix(color(232,222,248),color(74,64,99),t);
+    ImU32 onContainer=mix(color(33,0,93),color(235,221,255),t);
+    if(s.accent!=0)onContainer=on;
     if(s.tint){container=mix(container,accent,.045f);high=mix(high,accent,.045f);}
     return {on,onVariant,mix(color(202,196,208),color(73,69,79),t),
         s.transparency?container:surface,surface,high,alpha(on,.10f),
         mix(color(231,224,236),color(73,69,79),t),accent,
-        mix(color(255,255,255),color(45,26,82),t),primaryContainer,on,
+        mix(color(255,255,255),color(45,26,82),t),primaryContainer,onContainer,
         mix(color(121,116,126),color(147,143,153),t)};
 }
 inline void setAvatarTexture(ImTextureID,float){}
@@ -127,8 +130,8 @@ inline void chevron(ImDrawList* d,float x,float y,ImU32 c){
     d->AddLine(pt(x-2,y-4),pt(x+2,y),c,1.5f);d->AddLine(pt(x+2,y),pt(x-2,y+4),c,1.5f);
 }
 inline int toolbar(State& s,const Palette& p,ImDrawList* d,float x,float y,float w){
-    text(d,x+14,y+13,"Rain",p.text,19);
-    int action=0;float xx=x+w-38;
+    text(d,x+16,y+11,"Rain",p.text,22);
+    int action=0;float xx=x+w-44;
     if(hit("##window-menu",xx,y+5,32,32))ImGui::OpenPopup("##window-actions");
     if(ImGui::IsItemHovered())d->AddCircleFilled(pt(xx+16,y+21),15,p.hover,24);
     for(int i=0;i<3;i++)d->AddCircleFilled(pt(xx+16,y+15+i*6),1.7f,p.muted,12);
@@ -279,18 +282,19 @@ inline int draw(State& s,float x,float y,float w,float h){
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered,p.primaryContainer);
     d->PushClipRectFullScreen();
     d->AddRectFilled(pt(x,y),pt(x+w,y+h),p.content,20);
-    d->AddRectFilled(pt(x,y+top),pt(x+rail,y+h),p.sidebar,20,ImDrawFlags_RoundCornersBottomLeft);
+    // 导航轨采用同一底色与内缩容器，避免旧界面的硬分割线。
+    d->AddRectFilled(pt(x+7,y+top+3),pt(x+rail-3,y+h-8),p.card,18);
     d->PopClipRect();
     int action=toolbar(s,p,d,x,y,w);
     for(int i=0;i<3;i++){
         ImGui::PushID(i);float yy=navY+i*step;
         if(hit("##primary-nav",x+5,yy,rail-10,step-2))selectWorkspace(s,s.lastWorkspace[i]);
         float a=s.groupMotion[i].step(workspaceGroup(s.workspacePage)==i?1.f:0.f,dt,.22f);
-        float iw=std::min(54.f,rail-14),ix=x+(rail-iw)*.5f;
-        d->AddRectFilled(pt(ix,yy),pt(ix+iw,yy+24),alpha(p.primaryContainer,a),12);
-        if(ImGui::IsItemHovered())d->AddRectFilled(pt(ix,yy),pt(ix+iw,yy+24),p.hover,12);
-        icon(d,groupIcon[i],x+rail*.5f-10,yy+2,20,1.f,mix(p.muted,p.onContainer,a));
-        centered(d,x,yy+25,rail,groupNames[i],mix(p.muted,p.text,a),11);
+        float iw=std::min(54.f,rail-18),ix=x+(rail-iw)*.5f;
+        d->AddRectFilled(pt(ix,yy),pt(ix+iw,yy+28),alpha(p.primaryContainer,a),14);
+        if(ImGui::IsItemHovered())d->AddRectFilled(pt(ix,yy),pt(ix+iw,yy+28),p.hover,14);
+        icon(d,groupIcon[i],x+rail*.5f-10,yy+4,20,1.f,mix(p.muted,p.onContainer,a));
+        centered(d,x,yy+29,rail,groupNames[i],mix(p.muted,p.onContainer,a),11);
         ImGui::PopID();
     }
     float auxY=y+h-39,auxW=(rail-12)*.5f;
@@ -302,24 +306,27 @@ inline int draw(State& s,float x,float y,float w,float h){
         ImGui::PopID();
         if(clicked){s.detail=i==0?2:1;ImGui::OpenPopup(i==0?"##settings-new":"##account-new");}
     }
-    float bx=x+rail+12,bw=std::max(1.f,w-rail-24),by=y+top+7;
+    float bx=x+rail+16,bw=std::max(1.f,w-rail-32),by=y+top+7;
     int group=workspaceGroup(s.workspacePage);
-    text(d,bx,by,groupNames[group],p.text,19);by+=28;
+    text(d,bx,by,groupNames[group],p.text,20);by+=30;
     if(group!=0){
-        int count=groupCount[group],start=groupStart[group];float gap=5,th=28;
-        int cols=std::max(1,std::min(count,int((bw+gap)/61.f)));
+        int count=groupCount[group],start=groupStart[group];float gap=6,th=30;
+        // 六项分类在窄窗口固定为均衡两行，宽窗口才展开为一行。
+        int cols=count==6?(bw>=426.f?6:3):3;
+        if(bw<162.f)cols=count==6?2:1;
         float cell=(bw-gap*(cols-1))/cols;
         for(int i=0;i<count;i++){
             int page=start+i;float xx=bx+(i%cols)*(cell+gap),yy=by+(i/cols)*(th+gap);
             ImGui::PushID(page);
             if(hit("##secondary-nav",xx,yy,cell,th))selectWorkspace(s,page);
             float a=s.tabMotion[page].step(s.workspacePage==page?1.f:0.f,dt,.20f);
-            d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+th),mix(p.card,p.primaryContainer,a),14);
-            if(ImGui::IsItemHovered())d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+th),p.hover,14);
-            centered(d,xx,yy+7,cell,workspaceNames[page],mix(p.muted,p.onContainer,a),12);
+            d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+th),alpha(p.primaryContainer,a),15);
+            d->AddRect(pt(xx+.5f,yy+.5f),pt(xx+cell-.5f,yy+th-.5f),alpha(p.line,1.f-a),14.5f,0,1.f);
+            if(ImGui::IsItemHovered())d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+th),p.hover,15);
+            centered(d,xx,yy+8,cell,workspaceNames[page],mix(p.muted,p.onContainer,a),12);
             ImGui::PopID();
         }
-        by+=((count+cols-1)/cols)*(th+gap)+5;
+        by+=((count+cols-1)/cols)*(th+gap)+10;
         ImGui::PushID(s.workspacePage);presetContent(s,p,bx,by,bw,std::max(1.f,y+h-by-8));ImGui::PopID();
     }else musicContent(s,p,bx,by,bw,std::max(1.f,y+h-by-8));
     utilityPopup(s,p,x,y,w);

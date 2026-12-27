@@ -55,7 +55,7 @@ static bool load_font(float scale) {
     config.OversampleH=1;
     config.OversampleV=1;
     config.PixelSnapH=true;
-    config.RasterizerMultiply=1.08f;
+    config.RasterizerMultiply=1.0f;
     ImFont* font=nullptr;
     const std::string local=asset("chinese.ttc");
     const char* fonts[]={local.c_str(),"/system/fonts/NotoSansCJK-Regular.ttc","/system/fonts/NotoSansCJKsc-Regular.otf","/system/fonts/NotoSansSC-Regular.ttf"};
@@ -457,7 +457,7 @@ static void frame(){
     if(!closed){
         if(!mac.zoom){
             auto* shadow=ImGui::GetBackgroundDrawList();
-            for(int i=20;i>=1;--i){float r=float(i);shadow->AddRect(ImVec2(panel_pos.x-r,panel_pos.y-r+3),ImVec2(panel_pos.x+width+r,panel_pos.y+height+r+3),IM_COL32(0,0,0,i<8?10:4),20+r,0,2.f);}
+            for(int i=12;i>=1;--i){float r=float(i);shadow->AddRectFilled(ImVec2(panel_pos.x-r,panel_pos.y-r+2),ImVec2(panel_pos.x+width+r,panel_pos.y+height+r+2),IM_COL32(0,0,0,2),20+r);}
         }
         ImGui::SetNextWindowPos(panel_pos,ImGuiCond_Always);ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);ImGui::SetNextWindowBgAlpha(0);
         ImGui::Begin("###RainMaterialSettings",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar);
