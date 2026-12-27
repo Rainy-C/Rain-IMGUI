@@ -140,6 +140,7 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    builder.AddText("跨平台设置界面主工作区独立于原有系统切组时记住每上一次选择语义色调表容器与对应内无线局域网蓝牙通知声音用外观显示隐私安全性管理络连接附近备方式整项自定的颜亮度效果和权限单矢量符号需字体图标或彩集账户信息关本机搜索没输入法使触屏键盘清除完成地结动浅深强名称类型演登录状态运行环境版已开启闭未模拟数据我允许预览专注出提醒更新力退进程窗口按钮分离束序确认取消滚测试列目到底部题层节夜位服务麦克风析改详细情样加不可配被发现横幅藏来源扬道默辨率适暖准当前画布拒绝频透明再叠光学玻璃保持命令中为导航只三个业放在辅助乐装裤子鞋头饰罩手套枪械背包盔穿搭点把伪物品功能播尚暂");
     builder.AddText("跨平台设置界面语义色调表主容器与对应内无线局域网蓝牙通知声音用外观显示隐私安全性管理络连接附近备选择方式整系统项自定的颜亮度效果和权限单矢量符号需字体图标或彩集账户信息关于本机搜索没有输入法使触屏键盘清除完成地结动浅深强名称类型演登录状态运行环境版已开启闭未模拟数据我允许预览专注出提醒更新力退独立进程窗口按钮分离束序确认取消滚测试列目到底部题层次节夜位服务麦克风析改详细情样加不可配被发现横幅藏来源扬道默辨率适暖准当前画布拒绝频透明再叠光学玻璃保持原命令中区为一");
     builder.AddText("确认结束程序？取消");
     builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户信息关于本机搜索地结动浅深强名称类型演登录状态需运行环境版已开启闭未模拟数据我允许预览专注输出量提醒界面更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进详细情样加入不可配置被发现横幅藏来源内扬道立体默认辨率适应暖标准当前画布拒绝频");
@@ -572,9 +573,9 @@ static void frame(){
             if(ry<4)resizeEdges|=4;else if(ry>height-5)resizeEdges|=8;
         }
         if(resizeEdges){resizeStart=mouse;resizeSize=ImVec2(width,height);resizePos=panel_pos;dragging=false;}
-        else if(rx>65&&rx<width&&ry>0&&ry<38){
+        else if(rx>80&&rx<width&&ry>0&&ry<38){
             float side=std::min(width>=620?190.f:width>=460?148.f:width>=340?120.f:106.f,width*.37f);
-            if(!mac.detail||rx<side+4||rx>side+35){dragging=true;drag_offset=ImVec2(rx,ry);}
+            if(!mac.settingsMode||!mac.detail||rx<side+4||rx>side+35){dragging=true;drag_offset=ImVec2(rx,ry);}
         }
     }
     if(!pointer.down){dragging=false;resizeEdges=0;}
@@ -624,7 +625,7 @@ static void frame(){
             captureX=panel_pos.x;captureY=panel_pos.y;captureW=width;captureH=height;
             motionPos=panel_pos;motionSize=ImVec2(width,height);windowMotion=action;windowTime=0;dockTime=0;
             closed=true;mac.minimized=action==2;dragging=false;resizeEdges=0;mac.searchX=mac.searchY=mac.searchW=mac.searchH=0;
-            if(action==1){rain::material::choosePage(mac,4);mac.changedPage=true;mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
+            if(action==1){mac.settingsMode=false;rain::material::selectWorkspace(mac,0);rain::material::choosePage(mac,4);mac.changedPage=true;mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
         }
         if(action==3&&!zoomMoving){
             zoomFromPos=panel_pos;zoomFromSize=ImVec2(width,height);zoomMoving=true;zoomTime=0;
@@ -667,7 +668,7 @@ static void frame(){
     display_preview(.25f+brightnessView*.95f,nightView*.52f);
     publish_window_state(panel_pos.x,panel_pos.y,width,height,closed?(mac.minimized?2:1):(mac.zoom?3:0),mac.searchX,mac.searchY,mac.searchW,mac.searchH,mac.search,mac.detail,thumbnailReady?1:0);
     publish_motion(windowMotion,windowTime,zoomMoving?zoomTime:1.f,mac.fade,mac.shade,mac.scrollbarAlpha);
-    publish_scroll_status(mac.bodyScroll,mac.bodyMax,mac.page);
+    publish_scroll_status(mac.bodyScroll,mac.bodyMax,rain::material::visiblePage(mac));
     ImGui::Render();
     if(!ensure_scene()){publish_render_status(0,render_errors,capture_count,paint_count);return;}
     draw_material_background(rain::material::palette(mac).card);check_gl("material background");

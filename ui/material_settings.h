@@ -28,6 +28,11 @@ inline bool hit(const char* id,float x,float y,float w,float h){
 }
 struct State {
     int detail=0, page=4, appearance=0, accent=0, sizeChoice=1;
+    // 主工作区独立于原有系统设置，切组时记住每组上一次选择。
+    int workspacePage=0, lastWorkspace[3]={0,1,7};
+    bool settingsMode=false;
+    float workspaceFade=1.f;
+    motion::Tween groupMotion[3],tabMotion[10];
     bool systemDark=false, zoom=false, minimized=false;
     float shade=0, selectY=-1, fade=1;
     bool changedPage=false;
@@ -102,6 +107,10 @@ inline void icon(ImDrawList* d,int k,float x,float y,float s,float opacity=1.f,I
     case 5: C(12,12,7.5f);d->PathArcTo(P(12,12),6*u,-1.5708f,1.5708f,20);d->PathFillConvex(c);break;
     case 6: R(3,5,21,17,2);L(12,17,12,21);L(8,21,16,21);break;
     case 7: L(12,3,20,6);L(20,6,19,15);L(19,15,12,21);L(12,21,5,15);L(5,15,4,6);L(4,6,12,3);L(8,12,11,15);L(11,15,16,9);break;
+    case 8: L(10,4,10,17);L(10,4,20,2);L(20,2,20,14);d->AddEllipseFilled(P(7,18),pt(3*u,2.4f*u),c,0,20);d->AddEllipseFilled(P(17,15),pt(3*u,2.4f*u),c,0,20);break;
+    case 9: L(8,4,3,7);L(3,7,5,12);L(5,12,8,11);L(8,11,8,20);L(8,20,16,20);L(16,20,16,11);L(16,11,19,12);L(19,12,21,7);L(21,7,16,4);A(12,4,4,0,3.14f);break;
+    case 10: R(4,7,20,21,3);R(8,3,16,8,2);L(4,12,20,12);L(10,12,10,15);L(14,12,14,15);break;
+    case 11: C(12,8,3.5f);A(12,21,7,3.14f,6.28f);break;
     default: C(12,12,8);break;
     }
 }
@@ -457,7 +466,7 @@ inline void content(State& s,const Palette& p,float x,float y,float w,float h){
     ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);
 }
 // Returns 1=close, 2=minimize, 3=zoom, 4=quit. The host owns window placement and GL.
-inline int draw(State& s,float x,float y,float w,float h){
+inline int drawSettings(State& s,float x,float y,float w,float h){
     float dt=ImGui::GetIO().DeltaTime;
     s.shade=s.themeMotion.step(s.isDark()?1.f:0.f,dt,.38f);
     for(int i=0;i<6;i++)s.accentWeights[i]=s.accentMotion[i].step(s.accent==i?1.f:0.f,dt,.30f);
@@ -483,6 +492,9 @@ inline int draw(State& s,float x,float y,float w,float h){
         else d->AddRect(pt(cx-3.5f,cy-3.5f),pt(cx+3.5f,cy+3.5f),p.muted,1,0,1.4f);
         ImGui::PopID();
     }
+    if(hit("##workspace-return",x+55,y+5,23,23)){s.settingsMode=false;s.detail=0;s.workspaceFade=0;s.search[0]=0;s.searchW=s.searchH=0;}
+    if(ImGui::IsItemHovered())d->AddCircleFilled(pt(x+66,y+16),10,p.hover,24);
+    chevron(d,x+66,y+16,p.muted,true);
     if(s.detail){
         if(hit("##back",x+side+5,y+4,28,29))openDetail(s,0);
         if(ImGui::IsItemHovered())d->AddRectFilled(pt(x+side+5,y+4),pt(x+side+33,y+33),p.hover,6);
@@ -491,6 +503,128 @@ inline int draw(State& s,float x,float y,float w,float h){
     sidebar(s,p,x+4,y+top,side-8,std::max(1.f,h-top-5));
     content(s,p,x+side+1,y+top+5,w-side-2,std::max(1.f,h-top-9));
     if(s.quitRequested){s.quitRequested=false;return 4;}
+    return action;
+}
+
+ // 主导航只有三个业务入口，设置和账户放在独立的辅助位置。
+inline constexpr const char* workspaceNames[]={"音乐","服装","裤子","鞋子","头饰","面罩","手套","枪械","背包","头盔"};
+inline constexpr const char* groupNames[]={"音乐","穿搭","装备"};
+inline constexpr int groupStart[]={0,1,7},groupCount[]={1,6,3},groupIcon[]={8,9,10};
+inline int workspaceGroup(int page){return page==0?0:page<7?1:2;}
+inline void selectWorkspace(State& s,int page){
+    if(page<0||page>=10)return;
+    if(s.workspacePage!=page){s.workspacePage=page;s.workspaceFade=0;}
+    s.lastWorkspace[workspaceGroup(page)]=page;
+}
+inline void openSettings(State& s,int detail=0){
+    s.settingsMode=true;s.detail=detail;s.search[0]=0;s.selectY=-1;resetContent(s);
+}
+inline int visiblePage(const State& s){return s.settingsMode?100+s.page:s.workspacePage;}
+inline int windowActions(ImDrawList* d,const Palette& p,float x,float y){
+    int action=0;
+    for(int i=0;i<3;i++){
+        ImGui::PushID(i);
+        float xx=x+7+i*16,cx=xx+8,cy=y+16;
+        if(hit("##workspace-window",xx,y+6,16,20))action=i+1;
+        if(ImGui::IsItemHovered())d->AddCircleFilled(pt(cx,cy),8,p.hover,24);
+        if(i==0){d->AddLine(pt(cx-3.5f,cy-3.5f),pt(cx+3.5f,cy+3.5f),p.muted,1.5f);d->AddLine(pt(cx+3.5f,cy-3.5f),pt(cx-3.5f,cy+3.5f),p.muted,1.5f);}
+        else if(i==1)d->AddLine(pt(cx-4,cy+2),pt(cx+4,cy+2),p.muted,1.5f);
+        else d->AddRect(pt(cx-3.5f,cy-3.5f),pt(cx+3.5f,cy+3.5f),p.muted,1,0,1.4f);
+        ImGui::PopID();
+    }
+    return action;
+}
+// 业务内容的接入点：不把本地系统演示开关伪装成音乐或物品功能。
+inline void workspaceContent(State& s,const Palette& p,ImDrawList* d,float x,float y,float w,float h){
+    if(h<25||w<25)return;
+    const int page=s.workspacePage;
+    float a=motion::out(s.workspaceFade);
+    float shift=(1-a)*8;
+    d->PushClipRect(pt(x,y),pt(x+w,y+h),true);
+    if(page==0&&w>=280&&h>=115){
+        float side=std::min(144.f,std::min(w*.36f,h-18));
+        float ax=x+8+shift,ay=y+8;
+        d->AddRectFilled(pt(ax,ay),pt(ax+side,ay+side),alpha(p.card,a),20);
+        icon(d,8,ax+side*.5f-19,ay+side*.5f-19,38,a,p.blue);
+        float tx=ax+side+18,twid=std::max(1.f,x+w-tx-4);
+        d->PushClipRect(pt(tx,y),pt(tx+twid,y+h),true);
+        text(d,tx,ay+12,"未播放",alpha(p.text,a),17);
+        text(d,tx,ay+37,"尚未接入音乐服务",alpha(p.muted,a),12);
+        d->AddRectFilled(pt(tx,ay+65),pt(tx+twid,ay+69),alpha(p.track,a),2);
+        text(d,tx,ay+77,"--:--",alpha(p.muted,a),10);
+        d->PopClipRect();
+    }else{
+        float cy=y+std::max(12.f,(h-90)*.45f);
+        float cx=x+w*.5f+shift;
+        d->AddCircleFilled(pt(cx,cy+24),24,alpha(p.primaryContainer,a),32);
+        icon(d,page==0?8:workspaceGroup(page)==1?9:10,cx-13,cy+11,26,a,p.onContainer);
+        centered(d,x+shift,cy+58,w,page==0?"未播放":"暂无内容",alpha(p.text,a),15);
+        centered(d,x+shift,cy+80,w,page==0?"尚未接入音乐服务":"尚未接入数据",alpha(p.muted,a),11);
+    }
+    d->PopClipRect();
+}
+inline int draw(State& s,float x,float y,float w,float h){
+    if(s.settingsMode)return drawSettings(s,x,y,w,h);
+    float dt=ImGui::GetIO().DeltaTime;
+    s.shade=s.themeMotion.step(s.isDark()?1.f:0.f,dt,.38f);
+    for(int i=0;i<6;i++)s.accentWeights[i]=s.accentMotion[i].step(s.accent==i?1.f:0.f,dt,.30f);
+    s.workspaceFade=std::min(1.f,s.workspaceFade+dt/.22f);s.fade=motion::out(s.workspaceFade);
+    s.searchW=s.searchH=0;s.bodyScroll=s.bodyMax=0;s.scrollbarAlpha=0;
+    Palette p=palette(s);ImDrawList* d=ImGui::GetWindowDrawList();
+    float rail=w>=620?88.f:68.f;
+    float top=38.f,navY=y+top+8,step=std::clamp((h-top-66.f)/3.f,38.f,52.f);
+    d->PushClipRectFullScreen();
+    d->AddRectFilled(pt(x,y),pt(x+w,y+h),p.content,20);
+    d->AddRectFilled(pt(x,y),pt(x+rail,y+h),p.sidebar,20,ImDrawFlags_RoundCornersLeft);
+    text(d,x+rail+14,y+10,"Rain UI",p.text,16);
+    d->PopClipRect();
+    int action=windowActions(d,p,x,y);
+    for(int i=0;i<3;i++){
+        ImGui::PushID(i);
+        float yy=navY+i*step;
+        if(hit("##primary-nav",x+5,yy,rail-10,step-2))selectWorkspace(s,s.lastWorkspace[i]);
+        bool active=workspaceGroup(s.workspacePage)==i;
+        float a=s.groupMotion[i].step(active?1.f:0.f,dt,.22f);
+        float iw=std::min(54.f,rail-14),ix=x+(rail-iw)*.5f;
+        d->AddRectFilled(pt(ix,yy+1),pt(ix+iw,yy+25),alpha(p.primaryContainer,a),13);
+        if(ImGui::IsItemHovered())d->AddRectFilled(pt(ix,yy+1),pt(ix+iw,yy+25),p.hover,13);
+        icon(d,groupIcon[i],x+rail*.5f-10,yy+3,20,1.f,mix(p.muted,p.onContainer,a));
+        centered(d,x,yy+26,rail,groupNames[i],mix(p.muted,p.text,a),11);
+        ImGui::PopID();
+    }
+    float auxY=y+h-40;
+    float auxW=(rail-12)*.5f;
+    for(int i=0;i<2;i++){
+        ImGui::PushID(i+10);float xx=x+6+i*auxW;
+        if(hit("##utility",xx,auxY,auxW,34))openSettings(s,i==1?1:0);
+        if(ImGui::IsItemHovered())d->AddCircleFilled(pt(xx+auxW*.5f,auxY+14),13,p.hover,24);
+        icon(d,i==0?4:11,xx+auxW*.5f-9,auxY+5,18,1.f,p.muted);
+        ImGui::PopID();
+    }
+    float bx=x+rail+14,bw=std::max(1.f,w-rail-28),by=y+top+8;
+    int group=workspaceGroup(s.workspacePage);
+    text(d,bx,by,groupNames[group],p.text,20);
+    by+=32;
+    if(group!=0){
+        int count=groupCount[group],start=groupStart[group];
+        float gap=6,th=30;
+        int cols=std::max(1,std::min(count,int((bw+gap)/70.f)));
+        float cell=(bw-gap*(cols-1))/cols;
+        int rows=(count+cols-1)/cols;
+        for(int i=0;i<count;i++){
+            int page=start+i;float xx=bx+(i%cols)*(cell+gap),yy=by+(i/cols)*(th+gap);
+            ImGui::PushID(page);
+            if(hit("##secondary-nav",xx,yy,cell,th))selectWorkspace(s,page);
+            float a=s.tabMotion[page].step(s.workspacePage==page?1.f:0.f,dt,.20f);
+            d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+th),mix(p.card,p.primaryContainer,a),15);
+            if(ImGui::IsItemHovered())d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+th),p.hover,15);
+            centered(d,xx,yy+8,cell,workspaceNames[page],mix(p.muted,p.onContainer,a),12);
+            ImGui::PopID();
+        }
+        by+=rows*(th+gap)+4;
+        text(d,bx,by,workspaceNames[s.workspacePage],p.text,15);by+=25;
+    }
+    workspaceContent(s,p,d,bx,by,bw,std::max(0.f,y+h-by-10));
     return action;
 }
 }
