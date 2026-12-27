@@ -49,10 +49,7 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-    builder.AddText("跨平台设置界面主工作区独立于原有系统切组时记住每上一次选择语义色调表容器与对应内无线局域网蓝牙通知声音用外观显示隐私安全性管理络连接附近备方式整项自定的颜亮度效果和权限单矢量符号需字体图标或彩集账户信息关本机搜索没输入法使触屏键盘清除完成地结动浅深强名称类型演登录状态运行环境版已开启闭未模拟数据我允许预览专注出提醒更新力退进程窗口按钮分离束序确认取消滚测试列目到底部题层节夜位服务麦克风析改详细情样加不可配被发现横幅藏来源扬道默辨率适暖准当前画布拒绝频透明再叠光学玻璃保持命令中为导航只三个业放在辅助乐装裤子鞋头饰罩手套枪械背包盔穿搭点把伪物品功能播尚暂");
-    builder.AddText("跨平台设置界面语义色调表主容器与对应内无线局域网蓝牙通知声音用外观显示隐私安全性管理络连接附近备选择方式整系统项自定的颜亮度效果和权限单矢量符号需字体图标或彩集账户信息关于本机搜索没有输入法使触屏键盘清除完成地结动浅深强名称类型演登录状态运行环境版已开启闭未模拟数据我允许预览专注出提醒更新力退独立进程窗口按钮分离束序确认取消滚测试列目到底部题层次节夜位服务麦克风析改详细情样加不可配被发现横幅藏来源扬道默辨率适暖准当前画布拒绝频透明再叠光学玻璃保持原命令中区为一");
-    builder.AddText("清除完成搜索请输入退出返回");
-    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户信息关于本机搜索地结动浅深强名称类型演登录状态需运行环境版已开启闭未模拟数据我允许预览专注输出量提醒界面更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进详细情样加入不可配置被发现横幅藏来源内扬道立体默认辨率适应暖标准当前画布拒绝频");
+    builder.AddText("跨平台设置界面主页账户弹层语义色调表容器与对应内单矢量符号无需字体图标或彩集独立工作区旧系统音乐服装裤子鞋头饰罩手套枪械背包盔穿搭备默认万圣木乃伊血鸦雪地猎暗夜行者星空漫游黑白长都市机能战靴球红高帮短兜帽鸭舌发口骷髅银具绷带冰河黄金烈焰最小化还原大关闭窗预仅本选择搜索歌曲清完成未播放上一首暂停下结果接入验证浅深自动配务址");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
     config.OversampleH=1;
@@ -427,10 +424,7 @@ static void frame(){
             if(ry<4)resizeEdges|=4;else if(ry>height-5)resizeEdges|=8;
         }
         if(resizeEdges){resizeStart=mouse;resizeSize=ImVec2(width,height);resizePos=panel_pos;dragging=false;}
-        else if(rx>80&&rx<width&&ry>0&&ry<38){
-            float side=std::min(width>=620?190.f:width>=460?148.f:width>=340?120.f:106.f,width*.37f);
-            if(!mac.settingsMode||!mac.detail||rx<side+4||rx>side+35){dragging=true;drag_offset=ImVec2(rx,ry);}
-        }
+        else if(rx>72&&rx<width-42&&ry>0&&ry<38&&!mac.detail){dragging=true;drag_offset=ImVec2(rx,ry);}
     }
     if(!pointer.down){dragging=false;resizeEdges=0;}
     if(!mac.zoom&&resizeEdges){
@@ -478,7 +472,7 @@ static void frame(){
             captureX=panel_pos.x;captureY=panel_pos.y;captureW=width;captureH=height;
             motionPos=panel_pos;motionSize=ImVec2(width,height);windowMotion=action;windowTime=0;dockTime=0;
             closed=true;mac.minimized=action==2;dragging=false;resizeEdges=0;mac.searchX=mac.searchY=mac.searchW=mac.searchH=0;
-            if(action==1){mac.settingsMode=false;rain::material::selectWorkspace(mac,0);rain::material::choosePage(mac,4);mac.changedPage=true;mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
+            if(action==1){mac.detail=0;rain::material::selectWorkspace(mac,0);mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
         }
         if(action==3&&!zoomMoving){
             zoomFromPos=panel_pos;zoomFromSize=ImVec2(width,height);zoomMoving=true;zoomTime=0;
@@ -513,6 +507,7 @@ static void frame(){
         }
         ImGui::End();
     }
+    if(mac.musicAction){std::snprintf(mac.musicStatus,sizeof(mac.musicStatus),"原生音频服务尚未接入");mac.musicAction=0;}
     if(closed)draw_window_motion(io.DeltaTime);
     brightnessView=rain::material::approach(brightnessView,mac.brightness,io.DeltaTime,12);
     nightView=rain::material::approach(nightView,mac.night?1.f:0.f,io.DeltaTime,10);

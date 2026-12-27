@@ -56,13 +56,13 @@ EM_JS(void, install_input, (), {
     c.tabIndex=0;
     const buttons=[0,2,1,3,4];
     let activeTouch=null;
-    const keyboard=document.createElement("input");keyboard.type="text";keyboard.id="rain-search-input";keyboard.autocomplete="off";keyboard.setAttribute("aria-label","搜索系统设置");
+    const keyboard=document.createElement("input");keyboard.type="text";keyboard.id="rain-search-input";keyboard.autocomplete="off";keyboard.setAttribute("aria-label","搜索歌曲或歌手");
     keyboard.style.cssText="position:fixed;z-index:5;display:none;box-sizing:border-box;padding:0;border:0;outline:none;background:transparent;color:transparent;caret-color:#888;font:16px system-ui;transform-origin:top left;";
     document.body.appendChild(keyboard);
     const sync=()=>{_rain_search_reset();for(const ch of keyboard.value)_rain_search_append(ch.codePointAt(0));};
     keyboard.addEventListener("input",sync);keyboard.addEventListener("compositionend",sync);
     keyboard.addEventListener("paste",()=>queueMicrotask(sync));
-    keyboard.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key==="Escape"){keyboard.blur();c.focus({preventScroll:true});}});
+    keyboard.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key==="Escape"){if(e.key==='Enter'&&!e.isComposing)_rain_music_search();keyboard.blur();c.focus({preventScroll:true});}});
     keyboard.addEventListener("focus",()=>_rain_focus(0));
     keyboard.addEventListener("blur",()=>_rain_focus(1));
     function pointer(e,button,down) {
@@ -140,10 +140,7 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-    builder.AddText("跨平台设置界面主工作区独立于原有系统切组时记住每上一次选择语义色调表容器与对应内无线局域网蓝牙通知声音用外观显示隐私安全性管理络连接附近备方式整项自定的颜亮度效果和权限单矢量符号需字体图标或彩集账户信息关本机搜索没输入法使触屏键盘清除完成地结动浅深强名称类型演登录状态运行环境版已开启闭未模拟数据我允许预览专注出提醒更新力退进程窗口按钮分离束序确认取消滚测试列目到底部题层节夜位服务麦克风析改详细情样加不可配被发现横幅藏来源扬道默辨率适暖准当前画布拒绝频透明再叠光学玻璃保持命令中为导航只三个业放在辅助乐装裤子鞋头饰罩手套枪械背包盔穿搭点把伪物品功能播尚暂");
-    builder.AddText("跨平台设置界面语义色调表主容器与对应内无线局域网蓝牙通知声音用外观显示隐私安全性管理络连接附近备选择方式整系统项自定的颜亮度效果和权限单矢量符号需字体图标或彩集账户信息关于本机搜索没有输入法使触屏键盘清除完成地结动浅深强名称类型演登录状态运行环境版已开启闭未模拟数据我允许预览专注出提醒更新力退独立进程窗口按钮分离束序确认取消滚测试列目到底部题层次节夜位服务麦克风析改详细情样加不可配被发现横幅藏来源扬道默辨率适暖准当前画布拒绝频透明再叠光学玻璃保持原命令中区为一");
-    builder.AddText("确认结束程序？取消");
-    builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户信息关于本机搜索地结动浅深强名称类型演登录状态需运行环境版已开启闭未模拟数据我允许预览专注输出量提醒界面更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进详细情样加入不可配置被发现横幅藏来源内扬道立体默认辨率适应暖标准当前画布拒绝频");
+    builder.AddText("跨平台设置界面主页账户弹层语义色调表容器与对应内单矢量符号无需字体图标或彩集独立工作区旧系统音乐服装裤子鞋头饰罩手套枪械背包盔穿搭备默认万圣木乃伊血鸦雪地猎暗夜行者星空漫游黑白长都市机能战靴球红高帮短兜帽鸭舌发口骷髅银具绷带冰河黄金烈焰最小化还原大关闭窗预仅本选择搜索歌曲清完成未播放上一首暂停下结果接入验证浅深自动配务址");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
     config.OversampleH=1;
@@ -415,6 +412,7 @@ EM_JS(void, publish_scroll_status,(float scroll,float maximum,int page),{
     Module.canvas.dataset.rainScrollMax=String(maximum);
     Module.canvas.dataset.rainPage=String(page);
 });
+extern "C" EMSCRIPTEN_KEEPALIVE void rain_music_search(){if(mac.search[0])mac.musicAction=1;}
 extern "C" EMSCRIPTEN_KEEPALIVE void rain_search_reset(){mac.search[0]=0;mac.selectY=-1;}
 extern "C" EMSCRIPTEN_KEEPALIVE void rain_search_append(unsigned int cp){
     char buf[4];int n=0;
@@ -544,6 +542,101 @@ EM_JS(void, quit_web_preview, (), {
     const restart=document.createElement('button');restart.textContent='重新启动';restart.style.cssText='border:0;border-radius:8px;padding:9px 20px;color:#fff;background:#457fc6;font:inherit;cursor:pointer';
     restart.onclick=()=>location.reload();layer.appendChild(restart);document.body.appendChild(layer);
 });
+
+ // Web 音乐桥接：仅接受用户配置的服务地址，不公开无鉴权地址。
+EM_JS(void, music_command,(int cmd,const char* keyword,int index),{
+    let m=Module.rainMusic;
+    if(!m){
+        m=Module.rainMusic={rows:[],audio:new Audio(),index:0,lines:[],status:'请先在设置配置服务地址',title:'',artist:'',cover:'',version:0,request:0};
+        m.audio.preload='metadata';
+    }
+    if(!cmd)return;
+    const input=UTF8ToString(keyword);
+    const base=()=>{try{return localStorage.getItem('rainMusicApi')||'';}catch(e){return '';}};
+    const fail=e=>{m.status=String(e.message||e).slice(0,100);};
+    const get=async path=>{
+        const b=base();if(!b)throw Error('请先配置服务地址');
+        if(location.protocol==='https:'&&!b.startsWith('https:'))throw Error('HTTPS 页面需要 HTTPS 音乐接口');
+        const r=await fetch(b.replace(/\/$/,'')+path,{signal:AbortSignal.timeout(12000),credentials:'omit'});
+        if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();if(j.code!==0)throw Error(j.msg||'接口错误');return j.data;
+    };
+    const walk=(obj,fn,depth=0)=>{if(!obj||depth>12)return;if(typeof obj==='object'){fn(obj);for(const v of Object.values(obj))walk(v,fn,depth+1);}};
+    const toText=v=>typeof v==='string'?v:'';
+    const findString=(obj,pred)=>{let result='';if(typeof obj==='string'&&pred(obj))return obj;walk(obj,o=>{for(const v of Object.values(o))if(!result&&typeof v==='string'&&pred(v))result=v;});return result;};
+    const parseLyrics=v=>{
+        let raw=typeof v==='string'?v:findString(v,s=>/\[\d{1,3}:\d{2}/.test(s));
+        if(!raw&&v&&typeof v.lyric==='string'){try{raw=new TextDecoder().decode(Uint8Array.from(atob(v.lyric),c=>c.charCodeAt(0)));}catch(e){raw=v.lyric;}}
+        const out=[];for(const row of raw.split(/\r?\n/)){const re=/\[(\d{1,3}):(\d{2})(?:[.:](\d+))?\]/g;const txt=row.replace(re,'').trim();if(!txt)continue;for(const t of row.matchAll(re))out.push({t:+t[1]*60+ +t[2]+Number('0.'+(t[3]||0)),text:txt});}
+        return out.sort((a,b)=>a.t-b.t);
+    };
+    const play=async i=>{
+        if(i<0||i>=m.rows.length){m.status='请先搜索歌曲';return;}
+        const r=m.rows[i],gen=++m.version;m.index=i;m.audio.pause();m.audio.removeAttribute('src');m.audio.load();
+        m.title=r.title;m.artist=r.artist;m.lines=[];m.cover='';m.status='正在获取播放链接';
+        try{
+            const payload=await get('/song/'+encodeURIComponent(r.mid)+'/url');
+            if(gen!==m.version)return;
+            const url=findString(payload,v=>/^https?:\/\//.test(v));if(!url)throw Error('未返回播放链接');
+            if(location.protocol==='https:'&&!url.startsWith('https:'))throw Error('音频链接不是 HTTPS');
+            m.audio.src=url;m.status='已获取播放链接';
+            try{await m.audio.play();if(gen===m.version)m.status='正在播放';}catch(e){if(gen===m.version)m.status='点击播放继续';}
+            Promise.allSettled([get('/song/'+encodeURIComponent(r.mid)+'/lyric').then(v=>{if(gen===m.version)m.lines=parseLyrics(v);}),
+              get('/song/'+encodeURIComponent(r.mid)+'/detail').then(v=>{if(gen===m.version)m.cover=findString(v,s=>/^https:\/\//.test(s)&&/\.(jpg|jpeg|png|webp)(\?|$)/i.test(s));})]);
+        }catch(e){if(gen===m.version)fail(e);}
+    };
+    m.audio.onended=()=>{if(m.index+1<m.rows.length)play(m.index+1);};
+    m.audio.onerror=()=>{if(m.audio.getAttribute('src'))m.status='音频加载失败';};
+    if(cmd===6){
+        const s=prompt('音乐 API 基础地址（HTTPS 页面需要 HTTPS）',base());if(s===null)return;
+        try{const u=new URL(s.trim());if(!['https:','http:'].includes(u.protocol)||u.username||u.password||u.search||u.hash)throw Error('无效服务地址');localStorage.setItem('rainMusicApi',u.href.replace(/\/$/,''));m.status='服务地址已保存';}catch(e){fail(e);}return;
+    }
+    if(cmd===1){
+        const gen=++m.request;m.status='正在搜索';
+        get('/search/quick_search?keyword='+encodeURIComponent(input)).then(data=>{
+            if(gen!==m.request)return;const out=[],seen=new Set();
+            walk(data,o=>{const mid=o.mid||o.songmid||o.songMid||o.song_mid;const title=o.title||o.name||o.songname||o.songName;const singers=o.singer||o.singers||o.singername||o.artist;
+                if(typeof mid!=='string'||!mid||typeof title!=='string'||!singers||seen.has(mid))return;
+                seen.add(mid);const artist=Array.isArray(singers)?singers.map(v=>v.name||v.title||v).filter(v=>typeof v==='string').join(' / '):typeof singers==='string'?singers:toText(singers.name);
+                out.push({mid,title,artist});});
+            m.rows=out.slice(0,5);m.index=0;m.status=m.rows.length?'请选择歌曲':'没有找到歌曲';
+        }).catch(e=>{if(gen===m.request)fail(e);});
+    }else if(cmd===5)play(index);
+    else if(cmd===3)play((m.index+m.rows.length-1)%m.rows.length);
+    else if(cmd===4)play((m.index+1)%m.rows.length);
+    else if(cmd===2){if(!m.audio.getAttribute('src'))play(m.index);else if(m.audio.paused)m.audio.play().then(()=>m.status='正在播放').catch(fail);else{m.audio.pause();m.status='已暂停';}}
+});
+EM_JS(int, music_poll,(char* title,char* artist,char* status,char* l0,char* l1,char* l2,char* time,float* values),{
+    const m=Module.rainMusic;if(!m)return 0;
+    stringToUTF8(m.title,title,192);stringToUTF8(m.artist,artist,128);stringToUTF8(m.status,status,192);
+    const t=m.audio.currentTime||0,d=Number.isFinite(m.audio.duration)?m.audio.duration:0;
+    let i=-1;for(let j=0;j<m.lines.length;j++){if(m.lines[j].t<=t)i=j;else break;}
+    for(const [off,p] of [[-1,l0],[0,l1],[1,l2]])stringToUTF8(m.lines[i+off]?.text||'',p,256);
+    const fmt=n=>Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0');
+    stringToUTF8(fmt(t)+' / '+fmt(d),time,40);
+    HEAPF32[values>>2]=d>0?t/d:0;HEAPF32[(values>>2)+1]=m.audio.paused?0:1;
+    return m.rows.length;
+});
+EM_JS(void, music_row,(int i,char* title,char* artist),{
+    const r=Module.rainMusic?.rows[i];stringToUTF8(r?.title||'',title,192);stringToUTF8(r?.artist||'',artist,128);
+});
+EM_JS(int, music_cover,(int tex),{
+    const m=Module.rainMusic;if(!m)return 0;
+    if(m.cover!==m.loadedCover){m.loadedCover=m.cover;m.coverReady=false;if(m.cover){const im=new Image();im.crossOrigin='anonymous';const u=m.cover;
+        im.onload=()=>{if(m.cover!==u||!GL.textures[tex])return;const gl=GLctx,prev=gl.getParameter(gl.TEXTURE_BINDING_2D);
+            try{gl.bindTexture(gl.TEXTURE_2D,GL.textures[tex]);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im);m.coverReady=true;}catch(e){}finally{gl.bindTexture(gl.TEXTURE_2D,prev);}};
+        im.src=u;}}
+    return m.coverReady?1:0;
+});
+static GLuint musicTexture=0;
+static void music_tick(){
+    if(!musicTexture){glGenTextures(1,&musicTexture);glBindTexture(GL_TEXTURE_2D,musicTexture);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);glBindTexture(GL_TEXTURE_2D,0);}
+    music_command(mac.musicAction,mac.search,mac.musicIndex);mac.musicAction=0;
+    float vals[2]={};mac.songCount=music_poll(mac.title,mac.artist,mac.musicStatus,mac.lyric[0],mac.lyric[1],mac.lyric[2],mac.timeLabel,vals);
+    mac.progress=vals[0];mac.playing=vals[1]>0.5f;
+    for(int i=0;i<mac.songCount&&i<5;i++)music_row(i,mac.songs[i].title,mac.songs[i].artist);
+    mac.cover=(ImTextureID)(intptr_t)musicTexture;mac.coverReady=music_cover(musicTexture)!=0;
+}
+
 static void frame(){
     sync_canvas();ImGuiIO& io=ImGui::GetIO();
     double now=emscripten_get_now();io.DeltaTime=last_frame>0?std::clamp(float((now-last_frame)/1000),.001f,.1f):1.f/60.f;last_frame=now;
@@ -573,10 +666,7 @@ static void frame(){
             if(ry<4)resizeEdges|=4;else if(ry>height-5)resizeEdges|=8;
         }
         if(resizeEdges){resizeStart=mouse;resizeSize=ImVec2(width,height);resizePos=panel_pos;dragging=false;}
-        else if(rx>80&&rx<width&&ry>0&&ry<38){
-            float side=std::min(width>=620?190.f:width>=460?148.f:width>=340?120.f:106.f,width*.37f);
-            if(!mac.settingsMode||!mac.detail||rx<side+4||rx>side+35){dragging=true;drag_offset=ImVec2(rx,ry);}
-        }
+        else if(rx>72&&rx<width-42&&ry>0&&ry<38&&!mac.detail){dragging=true;drag_offset=ImVec2(rx,ry);}
     }
     if(!pointer.down){dragging=false;resizeEdges=0;}
     if(!mac.zoom&&resizeEdges){
@@ -625,7 +715,7 @@ static void frame(){
             captureX=panel_pos.x;captureY=panel_pos.y;captureW=width;captureH=height;
             motionPos=panel_pos;motionSize=ImVec2(width,height);windowMotion=action;windowTime=0;dockTime=0;
             closed=true;mac.minimized=action==2;dragging=false;resizeEdges=0;mac.searchX=mac.searchY=mac.searchW=mac.searchH=0;
-            if(action==1){mac.settingsMode=false;rain::material::selectWorkspace(mac,0);rain::material::choosePage(mac,4);mac.changedPage=true;mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
+            if(action==1){mac.detail=0;rain::material::selectWorkspace(mac,0);mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
         }
         if(action==3&&!zoomMoving){
             zoomFromPos=panel_pos;zoomFromSize=ImVec2(width,height);zoomMoving=true;zoomTime=0;
@@ -660,6 +750,7 @@ static void frame(){
         }
         ImGui::End();
     }
+    music_tick();
     if(closed)draw_window_motion(io.DeltaTime);
     brightnessView=rain::material::approach(brightnessView,mac.brightness,io.DeltaTime,12);
     nightView=rain::material::approach(nightView,mac.night?1.f:0.f,io.DeltaTime,10);
@@ -669,6 +760,7 @@ static void frame(){
     publish_window_state(panel_pos.x,panel_pos.y,width,height,closed?(mac.minimized?2:1):(mac.zoom?3:0),mac.searchX,mac.searchY,mac.searchW,mac.searchH,mac.search,mac.detail,thumbnailReady?1:0);
     publish_motion(windowMotion,windowTime,zoomMoving?zoomTime:1.f,mac.fade,mac.shade,mac.scrollbarAlpha);
     publish_scroll_status(mac.bodyScroll,mac.bodyMax,rain::material::visiblePage(mac));
+    EM_ASM({Module.canvas.dataset.rainPreset=String($0);},mac.selected[mac.workspacePage]);
     ImGui::Render();
     if(!ensure_scene()){publish_render_status(0,render_errors,capture_count,paint_count);return;}
     draw_material_background(rain::material::palette(mac).card);check_gl("material background");
