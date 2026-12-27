@@ -181,7 +181,7 @@ inline void musicContent(State& s,const Palette& p,float x,float y,float w,float
     d->PushClipRect(pt(xx+20,yy),pt(xx+field-4,yy+32),true);
     text(d,xx+20,yy+9,s.search[0]?s.search:"搜索歌曲或歌手",s.search[0]?p.text:p.muted,12);d->PopClipRect();
 #ifndef RAIN_NATIVE
-    if(yy>=y&&yy+32<=y+h){s.searchX=xx;s.searchY=yy;s.searchW=field;s.searchH=32;}
+    if(!s.detail&&yy>=y&&yy+32<=y+h){s.searchX=xx;s.searchY=yy;s.searchW=field;s.searchH=32;}
 #else
     if(hit("##music-input",xx,yy,field,32))ImGui::OpenPopup("##music-keyboard");
     if(ImGui::BeginPopup("##music-keyboard")){
@@ -198,7 +198,16 @@ inline void musicContent(State& s,const Palette& p,float x,float y,float w,float
     d->AddCircleFilled(pt(cx,cy),side*.49f,p.primaryContainer,64);
     d->AddCircle(pt(cx,cy),side*.43f,p.outline,64,1);
     if(s.coverReady&&s.cover){
-        float r=side*.43f;d->AddImageRounded(s.cover,pt(cx-r,cy-r),pt(cx+r,cy+r),pt(0,0),pt(1,1),IM_COL32_WHITE,r);
+        float r=side*.43f;
+        constexpr int segments=64;
+        d->PushTextureID(s.cover);d->PrimReserve(segments*3,segments*3);
+        for(int i=0;i<segments;i++){
+            float a=i*6.2831853f/segments,b=(i+1)*6.2831853f/segments;
+            d->PrimVtx(pt(cx,cy),pt(.5f,.5f),IM_COL32_WHITE);
+            d->PrimVtx(pt(cx+r*std::cos(a),cy+r*std::sin(a)),pt(.5f+.5f*std::cos(a-s.discAngle),.5f+.5f*std::sin(a-s.discAngle)),IM_COL32_WHITE);
+            d->PrimVtx(pt(cx+r*std::cos(b),cy+r*std::sin(b)),pt(.5f+.5f*std::cos(b-s.discAngle),.5f+.5f*std::sin(b-s.discAngle)),IM_COL32_WHITE);
+        }
+        d->PopTextureID();
     }else icon(d,8,cx-17,cy-17,34,1.f,p.blue);
     d->AddLine(pt(cx+std::cos(s.discAngle)*side*.37f,cy+std::sin(s.discAngle)*side*.37f),pt(cx+std::cos(s.discAngle)*side*.47f,cy+std::sin(s.discAngle)*side*.47f),p.blue,2);
     float tx=xx+side+12,twid=std::max(1.f,ww-side-12);

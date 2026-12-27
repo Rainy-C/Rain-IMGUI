@@ -18,11 +18,59 @@ const { chromium } = require('/tmp/rain-smoke/node_modules/playwright-core');
             let logged=0;
             const names=['drawArrays','drawElements','bindFramebuffer','bindTexture','bindSampler','bindVertexArray','useProgram','uniform1f','uniform2f','uniform3f','uniform4f','uniform1i','uniform1fv','copyTexSubImage2D','texImage2D','texSubImage2D','framebufferTexture2D','blitFramebuffer','viewport','scissor','blendFuncSeparate','blendEquation'];
             for(const name of names){
-                const win=await page.locator('canvas').evaluate(c=>c.dataset.rainWindow.split(',').map(Number));
+                const original=proto[name];
+                if(typeof original!=='function')continue;
+                proto[name]=function(...args){
+                    const result=original.apply(this,args);
+                    const error=getError.call(this);
+                    if(error!==0){
+                        let q=pending.get(this);
+                        if(!q){q=[];pending.set(this,q);}
+                        if(!q.includes(error))q.push(error);
+                        if(logged++<16)console.error('WebGL call '+name+' failed: 0x'+error.toString(16)+' args='+args.slice(0,5).map(a=>typeof a==='number'?a:a===null?'null':typeof a).join(','));
+                    }
+                    return result;
+                };
+            }
+            proto.getError=function(){
+                const q=pending.get(this);
+                return q&&q.length?q.shift():getError.call(this);
+            };
+        });
+        await page.addInitScript(()=>{if(location.protocol==='http:')localStorage.setItem('rainMusicApi',location.origin+'/mock-music');});
+        await page.route('**/mock-music/**',async route=>{
+            const path=new URL(route.request().url()).pathname;
+            let data={};
+            if(path.endsWith('/quick_search'))data={song:{itemlist:[{mid:'mock001',name:'测试歌曲',singer:'Rain'}]}};
+            else if(path.endsWith('/url'))data={url:'http://127.0.0.1:8765/mock-audio.wav'};
+            else if(path.endsWith('/lyric'))data={lyric:'[00:00.00]测试歌词'};
+            await route.fulfill({json:{code:0,msg:'ok',data}});
+        });
+        await page.route('**/mock-audio.wav',async route=>{
+            const rate=8000,bytes=rate*2*8,wav=Buffer.alloc(44+bytes);
+            wav.write('RIFF',0);wav.writeUInt32LE(36+bytes,4);wav.write('WAVEfmt ',8);
+            wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
+            wav.writeUInt32LE(rate,24);wav.writeUInt32LE(rate*2,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);
+            wav.write('data',36);wav.writeUInt32LE(bytes,40);
+            await route.fulfill({contentType:'audio/wav',body:wav});
+        });
+        await page.goto('http://127.0.0.1:8765/index.html',{waitUntil:'load'});
+        await page.waitForFunction(()=>document.querySelector('canvas')?.dataset.rainReady==='1',{},{timeout:90000});
+        await page.screenshot({path:'smoke-preview.png'});
+        const status=await page.locator('canvas').evaluate(c=>({...c.dataset}));
+        console.log('Render diagnostics:',status);
+        if(errors.length||Number(status.rainErrors)!==0||Number(status.rainCaptures)!==0||Number(status.rainPaints)!==0)
+            throw Error(JSON.stringify({errors,status}));
+        const win=await page.locator('canvas').evaluate(c=>c.dataset.rainWindow.split(',').map(Number));
         const [wx,wy,ww,wh]=win,rail=ww>=620?88:68,step=Math.max(38,Math.min(52,(wh-44-54)/3));
         const expectPage=async n=>page.waitForFunction(n=>Number(document.querySelector('canvas').dataset.rainPage)===n,n);
         await expectPage(0);
-        const search=page.locator('#rain-search-input');await search.fill('周杰伦');await page.waitForFunction(()=>document.querySelector('canvas').dataset.rainSearch==='周杰伦');await search.blur();
+        const search=page.locator('#rain-search-input');await search.fill('周杰伦');await page.waitForFunction(()=>document.querySelector('canvas').dataset.rainSearch==='周杰伦');await search.press('Enter');
+        await page.waitForFunction(()=>document.querySelector('canvas').dataset.rainSongCount==='1');
+        const mr=ww-rail-26,mbx=wx+rail+12,mby=wy+79;
+        const side=Math.max(58,Math.min(136,mr*.34)),playY=mby+42+side+10+26+17;
+        await page.mouse.click(mbx+mr/2,playY);
+        await page.waitForFunction(()=>document.querySelector('canvas').dataset.rainSongTitle==='测试歌曲');
         await page.mouse.click(wx+rail/2,wy+50+step+12);await expectPage(1);
         const bw=ww-rail-24,bx=wx+rail+12,by=wy+79;
         const pick=async (start,count,i)=>{

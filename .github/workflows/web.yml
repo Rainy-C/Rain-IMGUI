@@ -93,7 +93,7 @@ jobs:
           </body></html>
           EOF
           name="rain-${GITHUB_SHA:0:12}"
-          em++ web/main.cpp /tmp/liquidglass/Context.cpp /tmp/liquidglass/Shaders.cpp /tmp/liquidglass/GlassPanel.cpp /tmp/liquidglass/Runtime.cpp /tmp/liquidglass/ColorAdapter.cpp /tmp/liquidglass/SpringSim.cpp /tmp/rain-obj/libimgui.a -I/tmp/liquidglass -I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O1 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 --preload-file /tmp/rain-font/chinese.ttc@/fonts/chinese.ttc --preload-file /tmp/rain-icons/atlas.rgba@/icons/atlas.rgba -DIMGUI_IMPL_OPENGL_ES3 --shell-file /tmp/shell.html -o "dist/$name.html"
+          em++ web/main.cpp /tmp/liquidglass/Context.cpp /tmp/liquidglass/Shaders.cpp /tmp/liquidglass/GlassPanel.cpp /tmp/liquidglass/Runtime.cpp /tmp/liquidglass/ColorAdapter.cpp /tmp/liquidglass/SpringSim.cpp /tmp/rain-obj/libimgui.a -I/tmp/liquidglass -I/tmp/imgui -I/tmp/imgui/backends -std=c++17 -O1 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 --preload-file /tmp/rain-font/chinese.ttc@/fonts/chinese.ttc --preload-file /tmp/rain-icons/atlas.rgba@/icons/atlas.rgba -DIMGUI_IMPL_OPENGL_ES3 --pre-js web/music.js -sEXPORTED_RUNTIME_METHODS='["UTF8ToString","stringToUTF8"]' --shell-file /tmp/shell.html -o "dist/$name.html"
           test -s "dist/$name.wasm"
           test -s "dist/$name.data"
           cp "dist/$name.html" dist/index.html
