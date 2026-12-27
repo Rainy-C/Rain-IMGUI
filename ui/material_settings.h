@@ -33,7 +33,7 @@ struct State {
     bool systemDark=false,zoom=false,minimized=false,tint=true,transparency=true,night=false;
     float brightness=.79f,shade=0,fade=1,workspaceFade=1,scrollbarAlpha=0,bodyScroll=0,bodyMax=0,selectY=-1;
     float accentWeights[6]={1,0,0,0,0,0};
-    motion::Tween themeMotion,accentMotion[6],groupMotion[3],tabMotion[10],presetMotion[10][8];
+    motion::Tween themeMotion,accentMotion[6],groupMotion[3],tabMotion[10],presetMotion[10][8],presetPress[10][8],tabPress[10],navPress[3];
     char search[96]={};
     float searchX=0,searchY=0,searchW=0,searchH=0;
     MusicRow songs[5];int songCount=0,musicAction=0,musicIndex=0;
@@ -114,7 +114,7 @@ inline constexpr const char* presets[10][6]={
 inline int workspaceGroup(int page){return page==0?0:page<7?1:2;}
 inline void selectWorkspace(State& s,int page){
     if(page<0||page>=10)return;
-    if(s.workspacePage!=page){s.workspacePage=page;s.workspaceFade=0;}
+    if(s.workspacePage!=page){s.workspacePage=page;s.workspaceFade=0;s.fade=0;}
     s.lastWorkspace[workspaceGroup(page)]=page;s.detail=0;
 }
 inline int visiblePage(const State& s){return s.workspacePage;}
@@ -126,44 +126,41 @@ inline bool pill(ImDrawList* d,const Palette& p,const char* id,const char* label
     centered(d,x,y+(h-12)*.5f,w,label,active?p.onContainer:p.text,12);
     d->PopClipRect();return click;
 }
+inline void transitionVertices(ImDrawList* d,int first,float a){
+    for(int i=first;i<d->VtxBuffer.Size;i++){auto& v=d->VtxBuffer[i];v.pos.y+=7.f*(1.f-a);v.col=alpha(v.col,a);}
+}
+inline void checkMark(ImDrawList* d,float x,float y,float a,ImU32 c){
+    float t=std::min(1.f,a*2),u=std::max(0.f,a*2-1);
+    d->AddLine(pt(x,y),pt(x+3*t,y+3*t),alpha(c,a),1.8f);
+    if(u>0)d->AddLine(pt(x+3,y+3),pt(x+3+6*u,y+3-7*u),alpha(c,a),1.8f);
+}
 inline void chevron(ImDrawList* d,float x,float y,ImU32 c){
     d->AddLine(pt(x-2,y-4),pt(x+2,y),c,1.5f);d->AddLine(pt(x+2,y),pt(x-2,y+4),c,1.5f);
-}
-inline int toolbar(State& s,const Palette& p,ImDrawList* d,float x,float y,float w){
-    text(d,x+16,y+11,"Rain",p.text,22);
-    int action=0;float xx=x+w-44;
-    if(hit("##window-menu",xx,y+5,32,32))ImGui::OpenPopup("##window-actions");
-    if(ImGui::IsItemHovered())d->AddCircleFilled(pt(xx+16,y+21),15,p.hover,24);
-    for(int i=0;i<3;i++)d->AddCircleFilled(pt(xx+16,y+15+i*6),1.7f,p.muted,12);
-    ImGui::SetNextWindowPos(pt(x+w-158,y+39),ImGuiCond_Appearing);
-    if(ImGui::BeginPopup("##window-actions")){
-        if(ImGui::Selectable("最小化")){action=2;ImGui::CloseCurrentPopup();}
-        if(ImGui::Selectable(s.zoom?"还原":"最大化")){action=3;ImGui::CloseCurrentPopup();}
-        if(ImGui::Selectable("关闭窗口")){action=1;ImGui::CloseCurrentPopup();}
-        ImGui::EndPopup();
-    }
-    return action;
 }
 inline void presetContent(State& s,const Palette& p,float x,float y,float w,float h){
     if(h<15)return;
     ImGui::SetCursorScreenPos(pt(x,y));
     ImGui::BeginChild("##presets",pt(w,h),ImGuiChildFlags_None,ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoScrollbar);
     ImDrawList* d=ImGui::GetWindowDrawList();ImVec2 o=ImGui::GetCursorScreenPos();
-    int page=s.workspacePage;float dt=ImGui::GetIO().DeltaTime;
-    float gap=8;int cols=std::max(1,std::min(3,int((w+gap)/112.f)));
-    float cell=(w-gap*(cols-1)-2)/cols,ht=48;
+    int first=d->VtxBuffer.Size;int page=s.workspacePage;float dt=ImGui::GetIO().DeltaTime;
+    float gap=8;int cols=w>=336?3:w>=176?2:1;
+    float cell=(w-gap*(cols-1)-2)/cols,ht=52;
     text(d,o.x+2,o.y+2,"预设",p.muted,12);
     for(int i=0;i<6;i++){
         ImGui::PushID(i);
         float xx=o.x+(i%cols)*(cell+gap),yy=o.y+22+(i/cols)*(ht+gap);
         if(hit("##preset",xx,yy,cell,ht))s.selected[page]=i;
         float a=s.presetMotion[page][i].step(s.selected[page]==i?1.f:0.f,dt,.22f);
-        d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+ht),mix(p.card,p.primaryContainer,a),14);
-        if(ImGui::IsItemHovered())d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+ht),p.hover,14);
+        float press=s.presetPress[page][i].step(ImGui::IsItemActive()?1.f:0.f,dt,.12f);
+        float inset=1.6f*press,r=16.f-3.f*press;
+        ImVec2 lo=pt(xx+inset,yy+inset),hi=pt(xx+cell-inset,yy+ht-inset);
+        d->AddRectFilled(lo,hi,mix(p.card,p.primaryContainer,a),r);
+        d->AddRect(lo,hi,mix(p.line,p.blue,a),r,0,.8f+a*.45f);
+        if(press>.001f)d->AddRectFilled(lo,hi,alpha(p.blue,.10f*press),r);
         d->PushClipRect(pt(xx+5,yy),pt(xx+cell-5,yy+ht),true);
-        float fs=std::min(13.f,(cell-16)/std::max(1.f,tw(presets[page][i],13))*13);
-        centered(d,xx,yy+17,cell,presets[page][i],mix(p.text,p.onContainer,a),fs);
-        if(a>.05f){ImU32 c=alpha(p.blue,a);d->AddLine(pt(xx+cell-16,yy+8),pt(xx+cell-13,yy+11),c,1.5f);d->AddLine(pt(xx+cell-13,yy+11),pt(xx+cell-8,yy+5),c,1.5f);}
+        float fs=std::min(14.f,(cell-18)/std::max(1.f,tw(presets[page][i],14))*14);
+        centered(d,xx,yy+(ht-fs)*.5f,cell,presets[page][i],mix(p.text,p.onContainer,a),fs);
+        if(a>.01f){d->AddCircleFilled(pt(xx+cell-12,yy+12),8*a,p.blue,24);checkMark(d,xx+cell-17,yy+12,a,p.onPrimary);}
         d->PopClipRect();ImGui::PopID();
     }
     float end=22+((6+cols-1)/cols)*(ht+gap);
@@ -171,12 +168,13 @@ inline void presetContent(State& s,const Palette& p,float x,float y,float w,floa
     ImGui::SetCursorScreenPos(pt(o.x+1,o.y+end+23));ImGui::Dummy(pt(1,1));
     if(ImGui::IsWindowHovered()&&ImGui::IsMouseDragging(0,6)&&!ImGui::IsAnyItemActive())ImGui::SetScrollY(ImGui::GetScrollY()-ImGui::GetIO().MouseDelta.y);
     s.bodyScroll=ImGui::GetScrollY();s.bodyMax=ImGui::GetScrollMaxY();
+    transitionVertices(d,first,s.fade);
     ImGui::EndChild();
 }
 inline void musicContent(State& s,const Palette& p,float x,float y,float w,float h){
     if(h<40)return;
     ImGui::SetCursorScreenPos(pt(x,y));ImGui::BeginChild("##music",pt(w,h),ImGuiChildFlags_None,ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoScrollbar);
-    auto* d=ImGui::GetWindowDrawList();ImVec2 o=ImGui::GetCursorScreenPos();
+    auto* d=ImGui::GetWindowDrawList();ImVec2 o=ImGui::GetCursorScreenPos();int first=d->VtxBuffer.Size;
     float xx=o.x,yy=o.y,ww=w-2;
     float button=56,field=std::max(40.f,ww-button-6);
     d->AddRectFilled(pt(xx,yy),pt(xx+field,yy+32),p.card,16);
@@ -229,6 +227,10 @@ inline void musicContent(State& s,const Palette& p,float x,float y,float w,float
     if(pill(d,p,"##next","下一首",xx+2*(cw+6),yy,cw,34))s.musicAction=4;
     yy+=42;
     if(s.musicStatus[0]){d->PushClipRect(pt(xx,yy),pt(xx+ww,yy+21),true);text(d,xx+2,yy+1,s.musicStatus,p.muted,11);d->PopClipRect();yy+=24;}
+#ifndef RAIN_NATIVE
+    if(pill(d,p,"##api-address","配置服务地址",xx,yy,ww,30))s.musicAction=6;
+    yy+=38;
+#endif
     text(d,xx+2,yy,"搜索结果",p.muted,12);yy+=20;
     if(!s.songCount){text(d,xx+2,yy,"暂无结果",p.muted,12);yy+=25;}
     for(int i=0;i<s.songCount&&i<5;i++){
@@ -242,30 +244,8 @@ inline void musicContent(State& s,const Palette& p,float x,float y,float w,float
     ImGui::SetCursorScreenPos(pt(xx+1,yy+4));ImGui::Dummy(pt(1,1));
     s.bodyScroll=ImGui::GetScrollY();s.bodyMax=ImGui::GetScrollMaxY();
     if(ImGui::IsWindowHovered()&&ImGui::IsMouseDragging(0,6)&&!ImGui::IsAnyItemActive())ImGui::SetScrollY(ImGui::GetScrollY()-ImGui::GetIO().MouseDelta.y);
+    transitionVertices(d,first,s.fade);
     ImGui::EndChild();
-}
-inline void utilityPopup(State& s,const Palette& p,float x,float y,float w){
-    if(s.detail==0)return;
-    ImGui::SetNextWindowPos(pt(x+w*.5f,y+42),ImGuiCond_Appearing,pt(.5f,0));
-    ImGui::SetNextWindowSize(pt(std::min(260.f,w-20),0),ImGuiCond_Always);
-    if(s.detail==1){
-        if(ImGui::BeginPopup("##account-new")){
-            ImGui::TextUnformatted("Rain");ImGui::TextUnformatted("本地账户");ImGui::Spacing();
-            ImGui::TextUnformatted("未接入账户验证");
-            if(ImGui::Button("关闭",pt(-1,32)))ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-        }else s.detail=0;
-    }else{
-        if(ImGui::BeginPopup("##settings-new")){
-            ImGui::TextUnformatted("设置");ImGui::Spacing();
-            const char* themes[]={"浅色","深色","自动"};
-            for(int i=0;i<3;i++){if(i)ImGui::SameLine();if(ImGui::Button(themes[i]))s.appearance=i;}
-            ImGui::Spacing();ImGui::TextUnformatted("音乐接口");
-            if(ImGui::Button("配置服务地址",pt(-1,32)))s.musicAction=6;
-            if(ImGui::Button("完成",pt(-1,32)))ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-        }else s.detail=0;
-    }
 }
 inline int draw(State& s,float x,float y,float w,float h){
     float dt=ImGui::GetIO().DeltaTime;
@@ -285,26 +265,18 @@ inline int draw(State& s,float x,float y,float w,float h){
     // 导航轨采用同一底色与内缩容器，避免旧界面的硬分割线。
     d->AddRectFilled(pt(x+7,y+top+3),pt(x+rail-3,y+h-8),p.card,18);
     d->PopClipRect();
-    int action=toolbar(s,p,d,x,y,w);
+    text(d,x+16,y+11,"Rain",p.text,22);
     for(int i=0;i<3;i++){
         ImGui::PushID(i);float yy=navY+i*step;
         if(hit("##primary-nav",x+5,yy,rail-10,step-2))selectWorkspace(s,s.lastWorkspace[i]);
         float a=s.groupMotion[i].step(workspaceGroup(s.workspacePage)==i?1.f:0.f,dt,.22f);
+        float press=s.navPress[i].step(ImGui::IsItemActive()?1.f:0.f,dt,.12f);
         float iw=std::min(54.f,rail-18),ix=x+(rail-iw)*.5f;
-        d->AddRectFilled(pt(ix,yy),pt(ix+iw,yy+28),alpha(p.primaryContainer,a),14);
-        if(ImGui::IsItemHovered())d->AddRectFilled(pt(ix,yy),pt(ix+iw,yy+28),p.hover,14);
+        d->AddRectFilled(pt(ix+2*press,yy+press),pt(ix+iw-2*press,yy+28-press),alpha(p.primaryContainer,a),14);
+        if(press>.001f)d->AddRectFilled(pt(ix,yy),pt(ix+iw,yy+28),alpha(p.blue,.12f*press),14);
         icon(d,groupIcon[i],x+rail*.5f-10,yy+4,20,1.f,mix(p.muted,p.onContainer,a));
         centered(d,x,yy+29,rail,groupNames[i],mix(p.muted,p.onContainer,a),11);
         ImGui::PopID();
-    }
-    float auxY=y+h-39,auxW=(rail-12)*.5f;
-    for(int i=0;i<2;i++){
-        ImGui::PushID(i+10);float xx=x+6+i*auxW;
-        bool clicked=hit("##utility",xx,auxY,auxW,34);
-        if(ImGui::IsItemHovered())d->AddCircleFilled(pt(xx+auxW*.5f,auxY+14),13,p.hover,24);
-        icon(d,i==0?4:11,xx+auxW*.5f-9,auxY+5,18,1.f,p.muted);
-        ImGui::PopID();
-        if(clicked){s.detail=i==0?2:1;ImGui::OpenPopup(i==0?"##settings-new":"##account-new");}
     }
     float bx=x+rail+16,bw=std::max(1.f,w-rail-32),by=y+top+7;
     int group=workspaceGroup(s.workspacePage);
@@ -320,17 +292,18 @@ inline int draw(State& s,float x,float y,float w,float h){
             ImGui::PushID(page);
             if(hit("##secondary-nav",xx,yy,cell,th))selectWorkspace(s,page);
             float a=s.tabMotion[page].step(s.workspacePage==page?1.f:0.f,dt,.20f);
+            float press=s.tabPress[page].step(ImGui::IsItemActive()?1.f:0.f,dt,.12f);
             d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+th),alpha(p.primaryContainer,a),15);
             d->AddRect(pt(xx+.5f,yy+.5f),pt(xx+cell-.5f,yy+th-.5f),alpha(p.line,1.f-a),14.5f,0,1.f);
-            if(ImGui::IsItemHovered())d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+th),p.hover,15);
+            if(press>.001f)d->AddRectFilled(pt(xx,yy),pt(xx+cell,yy+th),alpha(p.blue,.12f*press),15);
             centered(d,xx,yy+8,cell,workspaceNames[page],mix(p.muted,p.onContainer,a),12);
             ImGui::PopID();
         }
         by+=((count+cols-1)/cols)*(th+gap)+10;
         ImGui::PushID(s.workspacePage);presetContent(s,p,bx,by,bw,std::max(1.f,y+h-by-8));ImGui::PopID();
     }else musicContent(s,p,bx,by,bw,std::max(1.f,y+h-by-8));
-    utilityPopup(s,p,x,y,w);
+
     ImGui::PopStyleColor(5);
-    return action;
+    return 0;
 }
 }

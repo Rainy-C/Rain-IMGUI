@@ -424,7 +424,7 @@ static void frame(){
             if(ry<4)resizeEdges|=4;else if(ry>height-5)resizeEdges|=8;
         }
         if(resizeEdges){resizeStart=mouse;resizeSize=ImVec2(width,height);resizePos=panel_pos;dragging=false;}
-        else if(rx>72&&rx<width-42&&ry>0&&ry<38&&!mac.detail){dragging=true;drag_offset=ImVec2(rx,ry);}
+        else if(rx>0&&rx<width&&ry>0&&ry<44&&!mac.detail){dragging=true;drag_offset=ImVec2(rx,ry);}
     }
     if(!pointer.down){dragging=false;resizeEdges=0;}
     if(!mac.zoom&&resizeEdges){
