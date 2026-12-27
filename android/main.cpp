@@ -18,7 +18,7 @@
 #include "imgui_internal.h"
 #include "imgui_impl_opengl3.h"
 #include "GlassUI.h"
-#include "ui/mac_settings.h"
+#include "ui/material_settings.h"
 #include <vector>
 #include <cstdint>
 #include <cstdio>
@@ -49,6 +49,7 @@ static bool load_font(float scale) {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    builder.AddText("跨平台设置界面语义色调表主容器与对应内无线局域网蓝牙通知声音用外观显示隐私安全性管理络连接附近备选择方式整系统项自定的颜亮度效果和权限单矢量符号需字体图标或彩集账户信息关于本机搜索没有输入法使触屏键盘清除完成地结动浅深强名称类型演登录状态运行环境版已开启闭未模拟数据我允许预览专注出提醒更新力退独立进程窗口按钮分离束序确认取消滚测试列目到底部题层次节夜位服务麦克风析改详细情样加不可配被发现横幅藏来源扬道默辨率适暖准当前画布拒绝频透明再叠光学玻璃保持原命令中区为一");
     builder.AddText("清除完成搜索请输入退出返回");
     builder.AddText("无线局域网蓝牙通知声音用外观显示器隐私与安全性管理络连接附近设备选择方式调整系统项自定义的颜色亮度效果和权限账户信息关于本机搜索地结动浅深强名称类型演登录状态需运行环境版已开启闭未模拟数据我允许预览专注输出量提醒界面更新力滚测试列表目到底部主题窗口壁纸液玻璃节夜位服务麦克风分析改进详细情样加入不可配置被发现横幅藏来源内扬道立体默认辨率适应暖标准当前画布拒绝频");
     builder.BuildRanges(&ranges);
@@ -158,15 +159,11 @@ static void present_scene(){
     check_gl("present");
 }
 
-static void draw_wallpaper(){
+static void draw_material_background(ImU32 background){
     glBindFramebuffer(GL_FRAMEBUFFER,scene_fbo);glViewport(0,0,pixel_w,pixel_h);
     glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
-    glUseProgram(glass_program);glBindVertexArray(glass_vao);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,wallpaper);
-    glUniform1i(glGetUniformLocation(glass_program,"wallpaper"),0);
-    glUniform2f(glGetUniformLocation(glass_program,"screen"),logical_w,logical_h);
-    glUniform2f(glGetUniformLocation(glass_program,"imageSize"),image_w,image_h);
-    glUniform1f(glGetUniformLocation(glass_program,"ready"),image_ready?1:0);
-    glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(0);glUseProgram(0);
+    ImVec4 c=ImGui::ColorConvertU32ToFloat4(background);
+    glClearColor(c.x,c.y,c.z,1.f);glClear(GL_COLOR_BUFFER_BIT);
 }
 
 // SilentEaves/LiquidGlass-Cpp: original shaders and component code are linked unchanged.
@@ -290,7 +287,7 @@ static lgx::TextSize measure_text(const char* text,float size){
     lgx::TextSize r;r.width=v.x;r.height=v.y;return r;
 }
 
-static rain::mac::State mac;
+static rain::material::State mac;
 static ImVec2 normalSize(-1,-1),normalPos(-1,-1),resizeStart,resizeSize,resizePos;
 static int resizeEdges=0;
 static float brightnessView=.72f,nightView=0.f;
@@ -323,7 +320,7 @@ static bool init_settings_icons(){
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D,0);
-    rain::mac::setIconAtlas((ImTextureID)(intptr_t)settings_icon_texture);
+    rain::material::setIconAtlas((ImTextureID)(intptr_t)settings_icon_texture);
     return settings_icon_texture!=0&&check_gl("settings icon atlas");
 }
 static bool init_components(){
@@ -367,7 +364,7 @@ static float nativeBrightness=1.f,nativeWarmth=0.f;
 static void display_preview(float brightness,float warmth){nativeBrightness=brightness;nativeWarmth=warmth;}
 static void draw_window_motion(float dt){
     if(!windowMotion||!thumbnailReady)return;
-    using namespace rain::mac;
+    using namespace rain::material;
     const bool restore=windowMotion==3,mini=windowMotion==2||restore;
     float duration=mini?.52f:.29f;
     windowTime=std::min(duration,windowTime+dt);
@@ -455,7 +452,7 @@ static void frame(){
             else if(vert)ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
         }
     }
-    if(image_ready)rain::mac::setAvatarTexture((ImTextureID)(intptr_t)wallpaper,image_w/image_h);
+    if(image_ready)rain::material::setAvatarTexture((ImTextureID)(intptr_t)wallpaper,image_w/image_h);
     if(mac.isDark()!=previous_dark){
         previous_dark=mac.isDark();lgx::GlassColors c;
         c.primary=previous_dark?lgx::Rgba(.07f,.08f,.10f,1):lgx::Rgba(.98f,.98f,.99f,1);
@@ -465,32 +462,22 @@ static void frame(){
     if(!closed){
         if(!mac.zoom){
             auto* shadow=ImGui::GetBackgroundDrawList();
-            for(int i=20;i>=1;--i){float r=float(i);shadow->AddRect(ImVec2(panel_pos.x-r,panel_pos.y-r+3),ImVec2(panel_pos.x+width+r,panel_pos.y+height+r+3),IM_COL32(0,0,0,i<8?10:4),10+r,0,2.f);}
+            for(int i=20;i>=1;--i){float r=float(i);shadow->AddRect(ImVec2(panel_pos.x-r,panel_pos.y-r+3),ImVec2(panel_pos.x+width+r,panel_pos.y+height+r+3),IM_COL32(0,0,0,i<8?10:4),20+r,0,2.f);}
         }
         ImGui::SetNextWindowPos(panel_pos,ImGuiCond_Always);ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);ImGui::SetNextWindowBgAlpha(0);
-        ImGui::Begin("###MacSettings",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar);
+        ImGui::Begin("###RainMaterialSettings",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar);
         panel_pos=ImGui::GetWindowPos();
         auto* dl=ImGui::GetWindowDrawList();
         lgx::Box area(panel_pos.x,panel_pos.y,panel_pos.x+width,panel_pos.y+height);
         lgx::setHostBounds(area);
-        // The upstream optical renderer remains the only glass shader.
-        // All interface elements are now Rain-owned ImGui widgets.
-        lgx::PanelStyle panel;panel.corners=lgx::Corners::rounded(11);
-        panel.optics.lensHeightPx=mac.transparency?9:0;panel.optics.lensAmountPx=mac.transparency?9:0;
-        panel.optics.blurPx=mac.transparency?21:13;panel.optics.spectral=0;
-        panel.optics.colorBoost=mac.tint;panel.optics.saturation=mac.tint?1.23f:.12f;
-        panel.surfaceMode=lgx::SurfaceMode::Overlay;
-        float shade=mac.shade;
-        panel.surface=lgx::Rgba(1.f-.97f*shade,1.f-.95f*shade,1.f-.91f*shade,.035f+.065f*shade);
-        panel.edgeOn=false;panel.shadowOn=false;panel.shadow.radiusDp=24;
-        dl->PushClipRectFullScreen();lgx::drawPanel(panel,area);dl->PopClipRect();
-        int action=rain::mac::draw(mac,area.left,area.top,width,height);
+        // Material 3 owns the complete opaque surface.
+        int action=rain::material::draw(mac,area.left,area.top,width,height);
         if((action==1||action==2)&&!zoomMoving){
             captureThumbnail=true;thumbnailReady=false;
             captureX=panel_pos.x;captureY=panel_pos.y;captureW=width;captureH=height;
             motionPos=panel_pos;motionSize=ImVec2(width,height);windowMotion=action;windowTime=0;dockTime=0;
             closed=true;mac.minimized=action==2;dragging=false;resizeEdges=0;mac.searchX=mac.searchY=mac.searchW=mac.searchH=0;
-            if(action==1){rain::mac::choosePage(mac,4);mac.changedPage=true;mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
+            if(action==1){rain::material::choosePage(mac,4);mac.changedPage=true;mac.bodyScroll=0;mac.search[0]=0;mac.selectY=-1;if(mac.zoom)panel_pos=normalPos;mac.zoom=false;}
         }
         if(action==3&&!zoomMoving){
             zoomFromPos=panel_pos;zoomFromSize=ImVec2(width,height);zoomMoving=true;zoomTime=0;
@@ -507,9 +494,9 @@ static void frame(){
         ImGui::SetNextWindowSize(ImVec2(dockW,dockH),ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0);
         ImGui::Begin("###dock",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
-        ImVec2 o=ImGui::GetWindowPos();auto* d=ImGui::GetWindowDrawList();using namespace rain::mac;
+        ImVec2 o=ImGui::GetWindowPos();auto* d=ImGui::GetWindowDrawList();using namespace rain::material;
         d->PushClipRectFullScreen();d->AddRectFilled(pt(o.x,o.y+2),pt(o.x+dockW,o.y+dockH+2),color(0,0,0,38),14);
-        d->AddRectFilled(o,pt(o.x+dockW,o.y+dockH),color(245,245,250,210),14);d->AddRect(o,pt(o.x+dockW,o.y+dockH),color(255,255,255,145),14);
+        d->AddRectFilled(o,pt(o.x+dockW,o.y+dockH),palette(mac).primaryContainer,18);
         if(mac.minimized&&thumbnailReady){
             float scale=std::min(64.f/thumbW,43.f/thumbH);
             float w=thumbW*scale,h=thumbH*scale;
@@ -518,7 +505,7 @@ static void frame(){
             d->AddRect(pt(x,y),pt(x+w,y+h),color(0,0,0,38),3);
             icon(d,4,o.x+dockW-22,o.y+29,18);
         }else icon(d,4,o.x+(dockW-40)*.5f,o.y+7,40);
-        d->AddCircleFilled(pt(o.x+dockW*.5f,o.y+dockH-4),1.5f,color(65,65,69));d->PopClipRect();
+        d->AddCircleFilled(pt(o.x+dockW*.5f,o.y+dockH-4),1.5f,palette(mac).blue);d->PopClipRect();
         if(hit("##dock-launch",o.x,o.y,dockW,dockH)&&windowMotion==0){
             if(thumbnailReady){motionPos=panel_pos;motionSize=ImVec2(width,height);windowMotion=3;windowTime=0;dockTime=0;}
             else{closed=false;mac.minimized=false;}
@@ -526,8 +513,8 @@ static void frame(){
         ImGui::End();
     }
     if(closed)draw_window_motion(io.DeltaTime);
-    brightnessView=rain::mac::approach(brightnessView,mac.brightness,io.DeltaTime,12);
-    nightView=rain::mac::approach(nightView,mac.night?1.f:0.f,io.DeltaTime,10);
+    brightnessView=rain::material::approach(brightnessView,mac.brightness,io.DeltaTime,12);
+    nightView=rain::material::approach(nightView,mac.night?1.f:0.f,io.DeltaTime,10);
     // A canvas-wide post-composition filter reliably affects every pixel,
     // including wallpaper, glass, controls, and text, without changing device settings.
     display_preview(.25f+brightnessView*.95f,nightView*.52f);
@@ -537,7 +524,7 @@ static void frame(){
     if(nativeBrightness<.999f||nativeWarmth>.001f){auto* fg=ImGui::GetForegroundDrawList();if(nativeBrightness<.999f)fg->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(0,0,0,int(255*std::clamp(1.f-nativeBrightness,0.f,.9f))));if(nativeWarmth>.001f)fg->AddRectFilled(ImVec2(0,0),io.DisplaySize,IM_COL32(255,158,69,int(nativeWarmth*135.f)));}
     ImGui::Render();
     if(!ensure_scene()){publish_render_status(0,render_errors,capture_count,paint_count);return;}
-    draw_wallpaper();check_gl("wallpaper");
+    draw_material_background(rain::material::palette(mac).card);check_gl("material background");
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());check_gl("imgui");
     if(captureThumbnail){capture_window_thumbnail(captureX,captureY,captureW,captureH);captureThumbnail=false;if(!thumbnailReady){windowMotion=0;windowTime=0;}}
     present_scene();
@@ -563,7 +550,7 @@ int main(int argc,char** argv){
     eglSwapInterval(eglGetCurrentDisplay(),1);
     sync_canvas();
     ImGuiIO& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;
-    ImGui::StyleColorsDark();auto& st=ImGui::GetStyle();st.WindowPadding=ImVec2(0,0);st.WindowBorderSize=0;st.WindowRounding=11;st.WindowMinSize=ImVec2(1,1);
+    ImGui::StyleColorsDark();auto& st=ImGui::GetStyle();st.WindowPadding=ImVec2(0,0);st.WindowBorderSize=0;st.WindowRounding=20;st.FrameRounding=12;st.PopupRounding=16;st.GrabRounding=12;st.WindowMinSize=ImVec2(1,1);
     bool started=load_font(density)&&init_wallpaper()&&init_components()&&init_settings_icons();
     if(started&&!touch.openDevice()){std::fprintf(stderr,"Rain: touchscreen unavailable; read-only input permission required\n");started=false;}
     if(started){

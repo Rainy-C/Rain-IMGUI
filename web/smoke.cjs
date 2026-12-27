@@ -42,7 +42,7 @@ const { chromium } = require('/tmp/rain-smoke/node_modules/playwright-core');
         await page.screenshot({path:'smoke-preview.png'});
         const status=await page.locator('canvas').evaluate(c=>({...c.dataset}));
         console.log('Render diagnostics:',status);
-        if(errors.length||Number(status.rainErrors)!==0||Number(status.rainCaptures)<1||Number(status.rainPaints)<1)
+        if(errors.length||Number(status.rainErrors)!==0||Number(status.rainCaptures)!==0||Number(status.rainPaints)!==0)
             throw Error(JSON.stringify({errors,status}));
         await page.waitForFunction(()=>Number(document.querySelector('canvas').dataset.rainScrollMax)>1000,{},{timeout:90000});
         await page.mouse.move(270,360);
@@ -59,7 +59,7 @@ const { chromium } = require('/tmp/rain-smoke/node_modules/playwright-core');
         const bounds=await page.locator('canvas').evaluate(c=>c.dataset.rainWindow.split(',').map(Number));
         await page.mouse.move(bounds[0]+bounds[2]*.65,bounds[1]+17);
         await page.mouse.down();await page.mouse.move(bounds[0]+bounds[2]*.65+24,bounds[1]+47,{steps:5});await page.mouse.up();
-        await page.waitForFunction(previous=>Number(document.querySelector('canvas').dataset.rainPaints)>previous,Number(status.rainPaints),{timeout:90000});
+        await page.waitForFunction(previous=>{const a=document.querySelector('canvas').dataset.rainWindow.split(',').map(Number);return Math.abs(a[0]-previous[0])+Math.abs(a[1]-previous[1])>5;},bounds,{timeout:90000});
         const search=page.locator('#rain-search-input');
         await search.fill('蓝牙');
         await page.waitForFunction(()=>document.querySelector('canvas').dataset.rainSearch==='蓝牙');
